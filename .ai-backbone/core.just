@@ -894,7 +894,7 @@ brain-init:
 # Move git-ignored secret files into brain/secrets/, leave a relative link (spec 036)
 [group('setup')]
 [no-exit-message]
-secrets-to-brain: (_requires-wsl "secrets-to-brain")
+secrets-to-brain:
     #!/usr/bin/env bash
     set -uo pipefail
     [ -d brain ] || { echo "No brain/ yet. Run: just brain-init"; exit 1; }
@@ -1054,7 +1054,7 @@ with-secret account *cmd:
 # Move token files into the operating system's keystore and leave no copy (spec 041)
 [group('setup')]
 [no-exit-message]
-secrets-to-keystore: (_requires-wsl "secrets-to-keystore")
+secrets-to-keystore:
     #!/usr/bin/env bash
     set -euo pipefail
     if [ ! -f .ai-backbone/keystore.sh ]; then
@@ -10100,16 +10100,6 @@ _doctor-msg key a="" b="" c="":
     #!/usr/bin/env bash
     lang=$(grep -E '^\| *chat_lang *\|' AGENTS.md 2>/dev/null | awk -F'|' '{print $3}' | tr -d ' `'); lang="${lang:-en}"
     a="${2:-}"; b="${3:-}"; c="${4:-}"
-    # Native Windows (spec 055): both moves below need WSL2, so say that and not the command.
-    case "$(uname -s)" in
-      MINGW*|MSYS*|CYGWIN*)
-        case "$1" in
-          key-where|secret-where)
-            if [ "$lang" = tr ]; then echo "bu taşıma Windows'ta WSL2 ister (spec 055): projeyi WSL2 içinde aç"
-            else echo "moving it needs WSL2 on Windows (spec 055): open the project inside WSL2"; fi
-            exit 0 ;;
-        esac ;;
-    esac
     if [ "$lang" = tr ]; then
       case "$a" in 0) age="bir günden yeni" ;; *) age="$a günlük" ;; esac
       case "$1" in

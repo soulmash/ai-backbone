@@ -100,12 +100,13 @@ say_block() {
 os_kind() {
   local os
   case "${AI_BACKBONE_OS:-}" in
-    darwin|linux) printf '%s\n' "$AI_BACKBONE_OS"; return 0 ;;
+    darwin|linux|windows) printf '%s\n' "$AI_BACKBONE_OS"; return 0 ;;
   esac
   os=$(uname -s)
   case "$os" in
     Darwin) printf '%s\n' darwin ;;
     Linux) printf '%s\n' linux ;;
+    MINGW*|MSYS*|CYGWIN*) printf '%s\n' windows ;;
     *) printf '%s\n' none ;;
   esac
 }
@@ -148,6 +149,7 @@ cmd_get() {
   case "$(os_kind)" in
     darwin) darwin_get "$account" ;;
     linux) linux_get "$account" ;;
+    windows) windows_get "$account" ;;
     *) fail_line "$account: absent"; exit 1 ;;
   esac
 }
@@ -170,6 +172,7 @@ cmd_put() {
   case "$(os_kind)" in
     darwin) darwin_put "$account" ;;
     linux) linux_put "$account" ;;
+    windows) windows_put "$account" ;;
     *) fail_line "$account: absent"; exit 1 ;;
   esac
 }
@@ -228,6 +231,9 @@ cmd_delete() {
     linux)
       # Clearing a secret-tool item is unverified (spec 041). Best effort.
       secret-tool clear service "$service" account "$account" >/dev/null 2>&1 || true
+      ;;
+    windows)
+      windows_delete "$account"
       ;;
   esac
 }
@@ -294,6 +300,122 @@ linux_get() {
 linux_put() {
   local account=$1
   secret-tool store --label="$service" service "$service" account "$account"
+}
+
+# Windows Credential Manager (generic credential, target ai-backbone:<account>).
+# cmdkey cannot read a secret back, so a PowerShell helper calls the advapi32
+# Cred* functions. The account travels in an environment variable and the
+# secret on stdin and stdout, so neither is in a command line, and no log line
+# prints a value. The blob limit is 2560 bytes (CRED_MAX_CREDENTIAL_BLOB_SIZE).
+# Exit codes of the helper: 0 ok, 1 absent, 2 anything else (denied), 3 too large (spec 062).
+win_ps() {
+  local mode=$1 ps
+  command -v powershell.exe >/dev/null 2>&1 || return 2
+  ps=$(mktemp); mv -f "$ps" "$ps.ps1"; ps=$ps.ps1
+  cat > "$ps" <<'PSEOF'
+$ErrorActionPreference = 'Stop'
+$mode = $env:AIB_CRED_MODE
+$target = 'ai-backbone:' + $env:AIB_CRED_ACCOUNT
+try {
+  Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class AibCred {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  public struct CREDENTIAL {
+    public uint Flags; public uint Type; public string TargetName; public string Comment;
+    public long LastWritten; public uint CredentialBlobSize; public IntPtr CredentialBlob;
+    public uint Persist; public uint AttributeCount; public IntPtr Attributes;
+    public string TargetAlias; public string UserName;
+  }
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  public static extern bool CredReadW(string t, uint type, uint flags, out IntPtr cred);
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  public static extern bool CredWriteW(ref CREDENTIAL cred, uint flags);
+  [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  public static extern bool CredDeleteW(string t, uint type, uint flags);
+  [DllImport("advapi32.dll")]
+  public static extern void CredFree(IntPtr p);
+}
+'@
+  if ($mode -eq 'get') {
+    $p = [IntPtr]::Zero
+    if (-not [AibCred]::CredReadW($target, 1, 0, [ref]$p)) {
+      if ([Runtime.InteropServices.Marshal]::GetLastWin32Error() -eq 1168) { exit 1 }
+      exit 2
+    }
+    $c = [Runtime.InteropServices.Marshal]::PtrToStructure($p, [Type][AibCred+CREDENTIAL])
+    $b = New-Object byte[] $c.CredentialBlobSize
+    if ($c.CredentialBlobSize -gt 0) { [Runtime.InteropServices.Marshal]::Copy($c.CredentialBlob, $b, 0, $b.Length) }
+    [AibCred]::CredFree($p)
+    $o = [Console]::OpenStandardOutput(); $o.Write($b, 0, $b.Length); $o.Flush()
+    exit 0
+  }
+  if ($mode -eq 'put') {
+    $ms = New-Object IO.MemoryStream
+    [Console]::OpenStandardInput().CopyTo($ms)
+    $b = $ms.ToArray()
+    if ($b.Length -gt 2560) { exit 3 }
+    $h = [Runtime.InteropServices.Marshal]::AllocHGlobal([Math]::Max($b.Length, 1))
+    try {
+      if ($b.Length -gt 0) { [Runtime.InteropServices.Marshal]::Copy($b, 0, $h, $b.Length) }
+      $c = New-Object AibCred+CREDENTIAL
+      $c.Type = 1; $c.TargetName = $target; $c.UserName = 'ai-backbone'
+      $c.CredentialBlobSize = $b.Length; $c.CredentialBlob = $h; $c.Persist = 2
+      if (-not [AibCred]::CredWriteW([ref]$c, 0)) { exit 2 }
+    } finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($h) }
+    exit 0
+  }
+  if ($mode -eq 'delete') {
+    [void][AibCred]::CredDeleteW($target, 1, 0)
+    exit 0
+  }
+  exit 2
+} catch { exit 2 }
+PSEOF
+  local psw=$ps rc
+  if command -v cygpath >/dev/null 2>&1; then psw=$(cygpath -w "$ps"); fi
+  # powershell.exe refuses a script file under the default policy; Bypass is
+  # for this one process only.
+  rc=0
+  AIB_CRED_MODE=$mode AIB_CRED_ACCOUNT=$2 \
+    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$psw" || rc=$?
+  rm -f "$ps"
+  return "$rc"
+}
+
+windows_get() {
+  local account=$1 out rc
+  out=$(mktemp)
+  chmod 0600 "$out"
+  set +e
+  win_ps get "$account" >"$out" 2>/dev/null </dev/null
+  rc=$?
+  set -e
+  if [ "$rc" -ne 0 ]; then
+    rm -f "$out"
+    if [ "$rc" -eq 1 ]; then fail_line "$account: absent"; else fail_line "$account: Credential Manager unavailable"; fi
+    exit 1
+  fi
+  cat -- "$out"
+  rm -f "$out"
+}
+
+windows_put() {
+  local account=$1 rc
+  set +e
+  win_ps put "$account" >/dev/null 2>&1
+  rc=$?
+  set -e
+  case "$rc" in
+    0) ;;
+    3) fail_line "$account: too large for Credential Manager (limit 2560 bytes)"; exit 1 ;;
+    *) fail_line "$account: could not be stored in Credential Manager"; exit 1 ;;
+  esac
+}
+
+windows_delete() {
+  win_ps delete "$1" >/dev/null 2>&1 </dev/null || true
 }
 
 # One spelling for both sides of a prefix check.

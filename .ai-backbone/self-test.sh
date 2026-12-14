@@ -385,7 +385,7 @@ wslbin="$tmp/wslbin"; mkdir -p "$wslbin" "$tmp/wslwork"
 printf '#!/bin/sh\necho MINGW64_NT-10.0.26300\n' > "$wslbin/uname"; chmod +x "$wslbin/uname"
 wsl_refused() {
   local r out rc
-  for r in delegate delegate-accept delegate-drop fleet fleet-install fleet-uninstall fleet-watch secrets-to-keystore secrets-to-brain vault-sweep vault-sweep-install vault-sweep-remove; do
+  for r in delegate delegate-accept delegate-drop fleet fleet-install fleet-uninstall fleet-watch vault-sweep vault-sweep-install vault-sweep-remove; do
     out=$(cd "$tmp/wslwork" && PATH="$wslbin:$PATH" just -f "$root/Justfile" -d "$tmp/wslwork" "$r" 2>&1); rc=$?
     [ "$rc" -eq 2 ] && grep -q "just $r needs WSL2 on Windows" <<<"$out" || { echo "$r: rc=$rc $out"; return 1; }
   done
@@ -403,11 +403,11 @@ wsl_soft() {
   o=$(cd "$tmp/wslwork" && PATH="$wslbin:$PATH" just -f "$root/Justfile" -d "$tmp/wslwork" _vault-copy quiet 2>&1) && [ -z "$o" ] || return 1
   o=$(cd "$tmp/wslwork" && PATH="$wslbin:$PATH" just -f "$root/Justfile" -d "$tmp/wslwork" _vault-copy hourly 2>&1) && [ -z "$o" ] || return 1
   o=$(cd "$tmp/wslwork" && PATH="$wslbin:$PATH" just -f "$root/Justfile" -d "$tmp/wslwork" _vault-copy 2>&1) && grep -q 'needs WSL2 on Windows' <<<"$o" && [ "$(grep -c . <<<"$o")" -eq 1 ] || return 1
-  o=$(cd "$tmp/wslwork" && PATH="$wslbin:$PATH" just -f "$root/Justfile" -d "$tmp/wslwork" _doctor-msg secret-where 2>&1) && grep -q 'needs WSL2' <<<"$o" && ! grep -q 'secrets-to-keystore' <<<"$o" || return 1
-  o=$(cd "$tmp/wslwork" && PATH="$wslbin:$PATH" just -f "$root/Justfile" -d "$tmp/wslwork" _doctor-msg key-where 2>&1) && grep -q 'needs WSL2' <<<"$o" && ! grep -q 'secrets-to-brain' <<<"$o" || return 1
+  o=$(cd "$tmp/wslwork" && PATH="$wslbin:$PATH" just -f "$root/Justfile" -d "$tmp/wslwork" _doctor-msg secret-where 2>&1) && grep -q 'secrets-to-keystore' <<<"$o" && ! grep -q 'WSL2' <<<"$o" || return 1
+  o=$(cd "$tmp/wslwork" && PATH="$wslbin:$PATH" just -f "$root/Justfile" -d "$tmp/wslwork" _doctor-msg key-where 2>&1) && grep -q 'secrets-to-brain' <<<"$o" && ! grep -q 'WSL2' <<<"$o" || return 1
   rmdir "$tmp/wslwork/brain"
 }
-check "on Windows the vault copy and doctor's moves say WSL2 once and never stop the caller" "wsl_soft"
+check "on Windows the vault copy says WSL2 once, the doctor's moves name the recipes, and neither stops the caller" "wsl_soft"
 check "elsewhere the WSL2 guard lets the recipe run" "PATH='$tmp/linbin':\$PATH just -f '$root/Justfile' _requires-wsl delegate"
 
 # One way to find Python, in `just _py` and in fleet.sh (issue #18): uv, python3, python, py -3,

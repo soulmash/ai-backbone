@@ -13,6 +13,8 @@ made one commit again.
 
 ## [Unreleased]
 
+**`just secrets-to-keystore` and `just secrets-to-brain` run on native Windows (spec 062).** The keystore has a Credential Manager backend (PowerShell and advapi32, target `ai-backbone:<account>`); the secret travels on standard input and output only. A secret over Credential Manager's 2560-byte limit is refused with "too large for Credential Manager" instead of "absent", and a failing Credential Manager no longer reads as "absent" either.
+
 **`just self-test` no longer changes the checkout it runs from.** The budget section works in the project the project section builds and relied on the shell still standing there; a lane that ran the budget alone ran it in the repository under test, where its skill-rename checks deleted `.agents/skills/audit/SKILL.md` and `.claude/skills/audit/SKILL.md` and rewrote `.claude/settings.json`. `budget` is now a lane that carries the project section, the budget section stops with a message instead of working in the wrong folder, and a last check compares the tree with how it started (so a developer's own unsaved work is not blamed).
 
 **The delegate checks of `just self-test` no longer see a real `claude` next to `just`.** The checks that plant a fake `claude` built their PATH from the folders of `just` and `git`. Where `just` lives in `~/.local/bin` beside the real `claude` (the default of uv and of Claude's own installer), the real one shadowed the fake and two checks (\"claude is taken from ~/.claude/local/claude\", \"claude falls through to ~/.local/bin/claude\") failed on a machine that was fine. The PATH now holds a temporary folder with two links, `just` and `git`, and a check puts a fake `claude` beside a linked `just` and expects it not to be found.

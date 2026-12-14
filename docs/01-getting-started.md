@@ -19,6 +19,8 @@ The backbone supports macOS and Linux. Native Windows is not supported; on
 Windows, use WSL2 and follow the Linux path below, with the project inside the
 Linux file system and not under `/mnt/c`. The maintainer has not measured it there.
 
+From PowerShell on Windows with Git for Windows installed, `just` stops with "could not find `cygpath` executable" unless `C:\Program Files\Git\usr\bin` is on PATH. Add it, or call `.\.ai-backbone\just.ps1 doctor`, which does so for that one call.
+
 One command installs everything that is missing and asks before it starts:
 
 ```bash

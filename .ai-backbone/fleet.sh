@@ -106,12 +106,120 @@ expand_path() { case "$1" in "~") printf '%s' "$HOME" ;; "~/"*) printf '%s/%s' "
 blank() { [ -z "$(printf '%s' "$1" | tr -d ' \t')" ]; }
 mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0; }
 
-# ── lanes on record: run/<job> holds pid=, pool=, repo=, started= ──
+# ── process helpers (spec 061): every look at, or stop of, another process goes through these ──
+# Linux and macOS read ps and /proc as they always did. Git Bash on Windows has no ps -o and
+# its kill reaches MSYS processes only, so its branch reads Git Bash's own /proc (MSYS
+# processes, each with ppid, cwd, environ, exename and winpid) and stops a tree by walking
+# MSYS parents: Windows' own parent of a forked or exec'd MSYS process is a stub already gone
+# (measured on Windows 11 10.0.26300: `taskkill /T` on the child's Windows pid left the
+# grandchild running), so each member gets `taskkill /T /F` on its Windows pid, which takes
+# the native programs it started too. MSYS_NO_PATHCONV keeps /T and /PID from turning into paths.
 gitbash() { case "$(os)" in MINGW*|MSYS*) return 0 ;; esac; return 1; }
+proc_alive() { kill -0 "$1" 2>/dev/null; }
+proc_cmd() {   # pid: its command line, or nothing
+  if gitbash; then [ -r "/proc/$1/cmdline" ] && tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null | sed 's/ $//'
+  else ps -p "$1" -o command= 2>/dev/null; fi
+}
+proc_comm() {  # pid: its program's name, no folder, or nothing
+  local c
+  if gitbash; then c=$(cat "/proc/$1/exename" 2>/dev/null); else c=$(ps -o comm= -p "$1" 2>/dev/null); fi
+  [ -n "$c" ] && basename "$c"
+}
+proc_ppid() {  # pid: its parent's, or nothing
+  if gitbash; then cat "/proc/$1/ppid" 2>/dev/null
+  else ps -o ppid= -p "$1" 2>/dev/null | tr -d ' '; fi
+}
+proc_cwd() {   # pid: its working folder, or nothing
+  if [ -e "/proc/$1/cwd" ]; then readlink "/proc/$1/cwd" 2>/dev/null
+  elif command -v lsof >/dev/null 2>&1; then lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1; fi
+}
+# The environment it was started with, one word a line. macOS: ps -E prints the command and
+# then the environment (none for Apple's own binaries), so the command's words come first.
+proc_env() {
+  if [ -r "/proc/$1/environ" ]; then tr '\0' '\n' < "/proc/$1/environ" 2>/dev/null
+  else ps -E -ww -o command= -p "$1" 2>/dev/null | tr ' ' '\n'; fi
+}
+proc_list() {  # every process this user can see, "pid name" a line (the name may carry its folder)
+  # Git Bash: a native program's name ends in .exe, which a name in LOAD_HELPERS does not carry
+  if gitbash; then awk 'FNR == 1 { split(FILENAME, a, "/"); sub(/\.exe$/, ""); print a[3], $0 }' /proc/[0-9]*/exename 2>/dev/null
+  else ps -A -o pid=,comm= 2>/dev/null; fi
+}
+proc_tree() {  # pid: it and every process below it, parents before children
+  if gitbash; then awk 'FNR == 1 { split(FILENAME, a, "/"); print a[3], $0 }' /proc/[0-9]*/ppid 2>/dev/null
+  else ps -A -o pid=,ppid= 2>/dev/null; fi | awk -v r="$1" '{ k[$2] = k[$2] " " $1 }
+    END { q[1] = r; s[r] = 1; n = 1
+      for (i = 1; i <= n; i++) { print q[i]; m = split(k[q[i]], c, " ")
+        for (j = 1; j <= m; j++) if (!(c[j] in s)) { s[c[j]] = 1; q[++n] = c[j] } } }'
+}
+# pid: stop it and what it started. Linux and macOS: TERM to its process group, else to it
+# alone, as the delegate's timeout does. Git Bash: the tree, at once (taskkill /F; a console
+# program ignores a polite close).
+proc_kill_tree() {
+  local p w
+  if ! gitbash; then kill -TERM -"$1" 2>/dev/null || kill -TERM "$1" 2>/dev/null; return; fi
+  for p in $(proc_tree "$1"); do
+    w=$(cat "/proc/$p/winpid" 2>/dev/null)
+    [ -n "$w" ] && MSYS_NO_PATHCONV=1 taskkill /T /F /PID "$w" > /dev/null 2>&1
+    kill -KILL "$p" 2>/dev/null
+  done
+  return 0
+}
+proc_term() {  # pid: ask it to stop; on Windows its whole tree, which an MSYS TERM would not reach
+  if gitbash; then proc_kill_tree "$1"; else kill -TERM "$1" 2>/dev/null; fi
+}
+# load5= and cpus=: the 5-minute load average and the CPUs online. Windows keeps no load average:
+# its branch reports the CPUs' busy share now (Win32_Processor LoadPercentage, through CIM)
+# as the load that many busy CPUs would give, so LOAD_PER_CPU_MAX reads the same.
+sys_load() {
+  local l c w
+  c=$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null)
+  if gitbash && w=$(sys_cim) && [ -n "$w" ]; then
+    l=$(printf '%s' "$w" | awk -v c="$c" '$1 ~ /^[0-9]+$/ && c > 0 { printf "%.2f", $1 * c / 100 }')
+  elif [ -r /proc/loadavg ]; then l=$(awk '{ print $2 }' /proc/loadavg)
+  else l=$(sysctl -n vm.loadavg 2>/dev/null | tr -d '{}' | awk '{ print $2 }'); fi
+  [ -n "$l" ] || l=$(uptime 2>/dev/null | sed 's/.*load average[s]*: *//' | tr -d ',' | awk '{ print $2 }')
+  printf 'load5=%s\ncpus=%s\n' "$l" "$c"
+}
+# mem_free_pct= and mem_free_mb=: memory a new program could have. Windows: FreePhysicalMemory (CIM).
+sys_mem() {
+  local t p m w
+  if gitbash && w=$(sys_cim) && [ -n "$w" ]; then
+    # shellcheck disable=SC2086
+    set -- $w; p=${2:-} m=${3:-}
+  elif [ -r /proc/meminfo ]; then
+    # MemAvailable since Linux 3.14; before it, free + buffers + cache
+    # shellcheck disable=SC2046
+    set -- $(awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2; h = 1 } /^(MemFree|Buffers|Cached):/ { f += $2 }
+      END { if (!h) a = f; if (t > 0) printf "%d %d", a * 100 / t, a / 1024 }' /proc/meminfo)
+    p=${1:-} m=${2:-}
+  else
+    t=$(sysctl -n hw.memsize 2>/dev/null)
+    # macOS: the share of memory the kernel counts as available, else vm_stat's free, inactive and speculative pages
+    p=$(sysctl -n kern.memorystatus_level 2>/dev/null)
+    case "$p" in ''|*[!0-9]*)
+      p=$(vm_stat 2>/dev/null | awk -v t="${t:-0}" '/page size of/ { for (i = 1; i < NF; i++) if ($i == "of") s = $(i + 1) }
+        /^Pages (free|inactive|speculative):/ { v = $NF; gsub(/\./, "", v); n += v }
+        END { if (t > 0 && s > 0) printf "%d", n * s * 100 / t }') ;;
+    esac
+    case "$t" in ''|*[!0-9]*) m="" ;; *) [ -n "$p" ] && m=$(awk -v t="$t" -v p="$p" 'BEGIN { printf "%d", t * p / 100 / 1048576 }') ;; esac
+  fi
+  printf 'mem_free_pct=%s\nmem_free_mb=%s\n' "$p" "${m:-}"
+}
+# Windows: "cpu_busy_pct mem_free_pct mem_free_mb" from one PowerShell (about 1.5 s, measured),
+# read once a pass. Nothing without PowerShell: the callers fall back to Git Bash's /proc.
+sys_cim() {
+  [ -n "${SYS_CIM+x}" ] && { printf '%s' "$SYS_CIM"; return 0; }
+  SYS_CIM=""
+  command -v powershell.exe > /dev/null 2>&1 || return 0
+  SYS_CIM=$(powershell.exe -NoProfile -NonInteractive -Command '$p = Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average; $o = Get-CimInstance Win32_OperatingSystem; "{0} {1} {2}" -f [int]$p.Average, [int]($o.FreePhysicalMemory * 100 / $o.TotalVisibleMemorySize), [int]($o.FreePhysicalMemory / 1024)' 2>/dev/null | tr -d '\r' | awk 'NF == 3 && $0 ~ /^[0-9 ]+$/' | head -1)
+  printf '%s' "$SYS_CIM"
+}
+
+# ── lanes on record: run/<job> holds pid=, pool=, repo=, started= ──
 alive_lane() {  # the PID is alive and is a fleet lane, so a reused PID is not counted
-  local c; kill -0 "$1" 2>/dev/null || return 1
+  local c; proc_alive "$1" || return 1
   gitbash && return 0   # Git Bash's ps knows no -o: kill -0 alone, as the routine's lock does
-  c=$(ps -p "$1" -o command= 2>/dev/null)
+  c=$(proc_cmd "$1")
   case "$c" in *"fleet.sh lane"*) return 0 ;; esac
   return 1
 }
@@ -460,10 +568,7 @@ scc_pid() {  # port: the PID listening on it, or nothing
 # and no temp folder. ps -E prints no environment for Apple's own binaries (/usr/bin/perl,
 # measured there too); sccache is never one. On Linux /proc/<pid>/environ is readable by the same user (not
 # measured here: no Linux machine). Nothing printed when it cannot be read or was unset.
-scc_tmpdir() {
-  if [ -r "/proc/$1/environ" ]; then tr '\0' '\n' < "/proc/$1/environ" | sed -n 's/^TMPDIR=//p' | head -1
-  else ps -E -ww -o command= -p "$1" 2> /dev/null | tr ' ' '\n' | sed -n 's/^TMPDIR=//p' | tail -1; fi
-}
+scc_tmpdir() { proc_env "$1" | sed -n 's/^TMPDIR=//p' | tail -1; }
 backbone_just() {  # the core.just that holds _sccache-stable: beside this script, the project's, the config's
   local d
   for d in "$(dirname "$SELF")" "$(dirname "${FLEET_SRC:-/nonexistent/fleet.sh}")" "${CONF_ROOT:-/nonexistent}/.ai-backbone"; do
@@ -490,7 +595,7 @@ sccache_fresh() {  # worktree
   if [ -n "$why" ]; then
     scc_call 10 "$port" --stop-server
     # A server that ignored the stop is stopped by its PID, and only when that PID is sccache.
-    if [ -n "$pid" ] && [ "$(scc_pid "$port")" = "$pid" ] && [ "$(basename "$(ps -o comm= -p "$pid" 2> /dev/null)")" = sccache ]; then
+    if [ -n "$pid" ] && [ "$(scc_pid "$port")" = "$pid" ] && [ "$(proc_comm "$pid")" = sccache ]; then
       kill "$pid" 2> /dev/null; n=0
       while kill -0 "$pid" 2> /dev/null && [ $n -lt 20 ]; do sleep 0.1; n=$((n + 1)); done
     fi
@@ -577,9 +682,9 @@ listening() {  # the TCP ports something listens on, one a line, as far as lsof 
 # A connection to the port on this machine is taken: something listens there, whoever owns it.
 port_answers() { ( exec 3<>"/dev/tcp/127.0.0.1/$1" ) 2>/dev/null || ( exec 3<>"/dev/tcp/::1/$1" ) 2>/dev/null; }
 alive_fleet() {  # the PID is alive and is a fleet lane or a regate
-  local c; kill -0 "$1" 2>/dev/null || return 1
+  local c; proc_alive "$1" || return 1
   gitbash && return 0
-  c=$(ps -p "$1" -o command= 2>/dev/null)
+  c=$(proc_cmd "$1")
   case "$c" in *"fleet.sh lane"*|*"fleet.sh regate"*) return 0 ;; esac
   return 1
 }
@@ -643,43 +748,34 @@ ports_free() {  # this job's record, when this process wrote it
 # for its own binaries (/usr/bin/yes among them; measured on macOS 27.2), and a helper
 # a worker sent to the background has lost its parent and often its process group;
 # the folder it was started in is what it keeps.
-cwd_of() {
-  if [ -e "/proc/$1/cwd" ]; then readlink "/proc/$1/cwd" 2>/dev/null
-  elif command -v lsof >/dev/null 2>&1; then lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1; fi
-}
 owned() {
   local p=$1 e c d i=0
-  c=$(cwd_of "$p")
+  c=$(proc_cwd "$p")
   if [ -n "$c" ]; then
     for d in "${wt:-}" "${swt:-}"; do [ -n "$d" ] && case "$c/" in "$d"/*) return 0 ;; esac; done
   fi
-  if [ -r "/proc/$p/environ" ]; then
-    e=$(tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null)
-    case "
+  e=$(proc_env "$p")
+  case "
 $e
 " in *"
 AI_BACKBONE_FLEET_JOB=$job
 "*) return 0 ;; esac
-  else
-    e=$(ps -E -ww -o command= -p "$p" 2>/dev/null)
-    case " $e " in *" AI_BACKBONE_FLEET_JOB=$job "*) return 0 ;; esac
-  fi
   while [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null && [ $i -lt 40 ]; do
     [ "$p" = $$ ] && return 0
-    p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' '); i=$((i + 1))
+    p=$(proc_ppid "$p"); i=$((i + 1))
   done
   return 1
 }
 stop_helpers() {
   local p list="" left
-  for p in $(ps -A -o pid=,comm= 2>/dev/null | awk -v l=" $LOAD_HELPERS " '{ n = split($2, a, "/"); if (index(l, " " a[n] " ")) print $1 }'); do
+  for p in $(proc_list | awk -v l=" $LOAD_HELPERS " '{ n = split($2, a, "/"); if (index(l, " " a[n] " ")) print $1 }'); do
     [ "$p" = $$ ] && continue
     owned "$p" || continue
-    kill -TERM "$p" 2>/dev/null && list="$list $p"
+    proc_term "$p" && list="$list $p"
   done
   [ -n "$list" ] || return 0
   sleep 1
-  for p in $list; do kill -0 "$p" 2>/dev/null && kill -KILL "$p" 2>/dev/null; done
+  for p in $list; do proc_alive "$p" && kill -KILL "$p" 2>/dev/null; done
   event "HELPERS-STOPPED: load helpers this job started, by PID:$list"
 }
 booted() {   # sim:<udid> and emu:<serial>, one a line
@@ -958,9 +1054,9 @@ lane_end() {
   set +e
   trap '' TERM INT
   # A stopped lane stops its worker first, so the work it keeps is the work as it stood.
-  if [ -n "${WPID:-}" ] && kill -0 "$WPID" 2>/dev/null; then
-    kill -TERM "$WPID" 2>/dev/null; local i=0
-    while kill -0 "$WPID" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
+  if [ -n "${WPID:-}" ] && proc_alive "$WPID"; then
+    proc_term "$WPID"; local i=0
+    while proc_alive "$WPID" && [ $i -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
   fi
   [ -n "${HELD:-}" ] && lock_drop "$HELD"
   ports_free
@@ -1245,7 +1341,7 @@ planner_run() {  # pool, prompt file, stage: the planner's exit, 124 after REFIL
   ) > "$LOG_DIR/refill-$1.out" 2>&1 &
   pid=$!
   while kill -0 "$pid" 2>/dev/null && [ $i -lt "$lim" ]; do sleep 0.2; i=$((i + 1)); done
-  if kill -0 "$pid" 2>/dev/null; then kill -TERM "$pid" 2>/dev/null; sleep 1; kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; return 124; fi
+  if proc_alive "$pid"; then proc_term "$pid"; sleep 1; kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; return 124; fi
   wait "$pid"
 }
 stage_check() {  # pool, staged file: what job_check checks, after the file's own shape
@@ -1746,30 +1842,11 @@ PY
 # them instead (the self-test's fixed numbers). A value it cannot read holds nothing back.
 sample() {
   if [ -n "${FLEET_SAMPLER:-}" ]; then "$FLEET_SAMPLER"; return; fi
-  local l c t p m d
-  if [ -r /proc/loadavg ]; then l=$(awk '{ print $2 }' /proc/loadavg)
-  else l=$(sysctl -n vm.loadavg 2>/dev/null | tr -d '{}' | awk '{ print $2 }'); fi
-  [ -n "$l" ] || l=$(uptime 2>/dev/null | sed 's/.*load average[s]*: *//' | tr -d ',' | awk '{ print $2 }')
-  c=$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null)
-  if [ -r /proc/meminfo ]; then
-    # MemAvailable since Linux 3.14; before it, free + buffers + cache
-    # shellcheck disable=SC2046
-    set -- $(awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2; h = 1 } /^(MemFree|Buffers|Cached):/ { f += $2 }
-      END { if (!h) a = f; if (t > 0) printf "%d %d", a * 100 / t, a / 1024 }' /proc/meminfo)
-    p=${1:-} m=${2:-}
-  else
-    t=$(sysctl -n hw.memsize 2>/dev/null)
-    # macOS: the share of memory the kernel counts as available, else vm_stat's free, inactive and speculative pages
-    p=$(sysctl -n kern.memorystatus_level 2>/dev/null)
-    case "$p" in ''|*[!0-9]*)
-      p=$(vm_stat 2>/dev/null | awk -v t="${t:-0}" '/page size of/ { for (i = 1; i < NF; i++) if ($i == "of") s = $(i + 1) }
-        /^Pages (free|inactive|speculative):/ { v = $NF; gsub(/\./, "", v); n += v }
-        END { if (t > 0 && s > 0) printf "%d", n * s * 100 / t }') ;;
-    esac
-    case "$t" in ''|*[!0-9]*) m="" ;; *) [ -n "$p" ] && m=$(awk -v t="$t" -v p="$p" 'BEGIN { printf "%d", t * p / 100 / 1048576 }') ;; esac
-  fi
+  local d
+  gitbash && sys_cim > /dev/null   # one PowerShell for both readings below
+  sys_load; sys_mem
   d=$(df -Pk "$HOME" 2>/dev/null | awk 'END { if ($4 ~ /^[0-9]+$/) printf "%d", $4 / 1048576 }')
-  printf 'load5=%s\ncpus=%s\nmem_free_pct=%s\nmem_free_mb=%s\ndisk_free_gb=%s\n' "$l" "$c" "$p" "${m:-}" "$d"
+  printf 'disk_free_gb=%s\n' "$d"
 }
 sval() { printf '%s\n' "$1" | sed -n "s/^$2=//p" | head -1; }
 isint() { case "$1" in ''|*[!0-9]*) return 1 ;; esac; }
@@ -2675,6 +2752,12 @@ case "$cmd" in
   refill) refill "${1:-}" ;;
   _prompt) load_conf; fill_prompt "$(refill_prompt_path)" "$1" "$(int_or "$REFILL_COUNT" 4)" "$FLEET_HOME/refill/$1.stage" ;;
   _sample) sample ;;
+  # one process helper, for the self-test: _proc alive|cmd|comm|ppid|cwd|env|list|tree|kill_tree|term [pid], or load|mem
+  _proc) case "${1:-}" in
+      alive|cmd|comm|ppid|cwd|env|list|tree|kill_tree|term) "proc_$1" "${2:-}" ;;
+      load|mem) "sys_$1" ;;
+      *) echo "fleet: _proc alive|cmd|comm|ppid|cwd|env|list|tree|kill_tree|term <pid>, load, mem" >&2; exit 2 ;;
+    esac ;;
   _wake) wake_line "$1" ;;
   lane) lane "$@" ;;
   regate) regate "$@" ;;

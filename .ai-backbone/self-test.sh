@@ -206,7 +206,7 @@ lane_wants() {
     all) return 0 ;;
     rest)
       case "$id" in
-        suite|project|budget|save|clone|local|stable|session|radar|lint|plain|checks|build|flutter|ideas|notes|b27|b28|walk|fleet|fleetdisk|ports|panel|clash|profile|leaks|clean|inbox|recall|doctorwin|case) return 0 ;;
+        suite|project|budget|save|clone|local|stable|session|radar|lint|plain|checks|build|flutter|ideas|notes|b27|b28|walk|fleet|proc|fleetdisk|ports|panel|clash|profile|leaks|clean|inbox|recall|doctorwin|case) return 0 ;;
       esac
       return 1 ;;
     delegate) [ "$id" = delegate ] || [ "$id" = sccache ] || [ "$id" = sbxgit ] || [ "$id" = slots ]; return ;;
@@ -225,6 +225,8 @@ lane_wants() {
     walk) [ "$id" = walk ]; return ;;
     review) [ "$id" = review ]; return ;;
     fleet) [ "$id" = fleet ]; return ;;
+    # The fleet's process helpers alone: the lane the windows-latest job runs (spec 061).
+    proc) [ "$id" = proc ]; return ;;
     versions) [ "$id" = versions ]; return ;;
     clone) [ "$id" = clone ]; return ;;
     fleetdisk) [ "$id" = fleetdisk ]; return ;;
@@ -1830,8 +1832,9 @@ if lane_wants gate; then
 section "the gate: what passes on cloud reaches main"
 # The win lane skips the budget, which is where the other lanes install this.
 install_audit_standin
-check "checks.yml keeps the Linux and macOS suites" \
-  "! grep -q 'windows-latest' '$root/.github/workflows/checks.yml' && grep -q 'ubuntu-latest' '$root/.github/workflows/checks.yml' && grep -q 'macos-latest' '$root/.github/workflows/checks.yml'"
+# Spec 061: a windows-latest job, informational (continue-on-error), never a suite gate.sh reads.
+check "checks.yml keeps the Linux and macOS suites, and Windows only informational" \
+  "! grep -E 'os: windows' '$root/.github/workflows/checks.yml' && grep -q 'ubuntu-latest' '$root/.github/workflows/checks.yml' && grep -q 'macos-latest' '$root/.github/workflows/checks.yml' && awk '/^  windows:/ { w = 1 } w && /continue-on-error: true/ { ok = 1 } END { exit !ok }' '$root/.github/workflows/checks.yml'"
 check "ci-check accepts the checks workflow" "says 'ok    \\.github/workflows/checks\\.yml' just -f '$root/Justfile' -d '$root' ci-check"
 check "a pull request runs the checks, and promote.yml never carries a fork's run (spec 051)" \
   "grep -qx '  pull_request:' '$root/.github/workflows/checks.yml' && grep -qx \"    if: github.event.workflow_run.head_repository.full_name == github.repository\" '$root/.github/workflows/promote.yml'"
@@ -9600,6 +9603,12 @@ fi
 if lane_wants fleet; then
 section "the fleet (spec 050)"
 source "$root/.ai-backbone/fleet-test.sh"
+cd "$root" || exit 1
+
+fi
+if lane_wants proc; then
+section "the fleet's process helpers (spec 061)"
+source "$root/.ai-backbone/fleet-proc-test.sh"
 cd "$root" || exit 1
 
 fi

@@ -12,6 +12,8 @@ are kept as the record. At 26.12.0, the first public version, the history was
 made one commit again.
 
 ## [Unreleased]
+**Git calls with a `rev:path` or refspec argument now reach git unconverted in Git Bash (issue #17).** Git Bash rewrote `origin/main:.ai-backbone/core.just` into a Windows path list, so `_stable`, the version read from HEAD and the notes check read nothing on Windows. Every such call in `core.just`, `gate.sh` and the `Justfile` now runs with `MSYS_NO_PATHCONV=1` (inert on macOS and Linux), and `just self-test` checks that none is left bare. Not yet measured on Windows; spec 055 measures it.
+
 
 **`just self-test` no longer changes the checkout it runs from.** The budget section works in the project the project section builds and relied on the shell still standing there; a lane that ran the budget alone ran it in the repository under test, where its skill-rename checks deleted `.agents/skills/audit/SKILL.md` and `.claude/skills/audit/SKILL.md` and rewrote `.claude/settings.json`. `budget` is now a lane that carries the project section, the budget section stops with a message instead of working in the wrong folder, and a last check compares the tree with how it started (so a developer's own unsaved work is not blamed).
 

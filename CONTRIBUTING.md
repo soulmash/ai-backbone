@@ -24,9 +24,20 @@ just brain-init            # the private notes folder a clone does not carry
 just doctor                # what is still missing
 ```
 
-**Windows:** use WSL2 and follow the Linux steps inside it. Keep the project in
-the Linux file system (for example `~/projects`), not under `/mnt/c`. The
-maintainer has not measured this on Windows; if you do, tell us what you found.
+**Windows** has two tiers (spec 055). Neither is measured by the maintainer yet;
+if you measure one, tell us what you found.
+
+- **Git Bash, native, for the daily commands** that spec 055 puts there (`just
+  save`, `publish`, `spec`, `recall`, `doctor` and the others listed in
+  [docs/01-getting-started.md](docs/01-getting-started.md#windows)). Prerequisites:
+  Git for Windows (its Git Bash and `perl`), `just`, `uv` (it brings Python),
+  `gh`, `graphify`, `prek` and `cargo-audit`. Run them from Git Bash, not
+  PowerShell or cmd. `just doctor` names what is missing.
+- **WSL2 only:** the fleet, `delegate` and its follow-up recipes, the keystore
+  and secrets moves, `vault-sweep`, and the second copy of `brain/` at session
+  end. Those recipes print one line saying so on native Windows. Use WSL2 (Debian
+  or Ubuntu) and keep the project in its Linux file system, for example
+  `~/projects`, not under `/mnt/c`.
 
 ## The pull request
 

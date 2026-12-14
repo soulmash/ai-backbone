@@ -2888,6 +2888,7 @@ if bad:
     raise SystemExit(1)
 PY
 check "upstream.py has none of the editor findings n-259b1e named, and no blanket ignore" "\"\$py\" '$tmp/diag259.py' '$root/.ai-backbone/upstream.py'"
+check "a cache file held open does not stop the rename (WinError 5)" "\"\$py\" -I '$root/.ai-backbone/upstream-rename-test.py'"
 if command -v ruff >/dev/null 2>&1; then
   check "and ruff reads it clean" "ruff check --isolated '$root/.ai-backbone/upstream.py'"
 fi

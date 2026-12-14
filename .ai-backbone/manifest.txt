@@ -39,6 +39,7 @@
 .ai-backbone/keystore.sh
 .ai-backbone/buildtrim.py
 .ai-backbone/agent-cap.sh
+.ai-backbone/just.ps1
 .ai-backbone/routine.sh
 .ai-backbone/templates/routine.plist
 .ai-backbone/templates/graphifyignore

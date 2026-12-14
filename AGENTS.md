@@ -23,7 +23,7 @@ Fill this in once.
 | tools | claude |
 | managed_by | none |
 
-Systems: macOS and Linux. Windows is not supported; WSL uses the Linux path.
+Systems: macOS and Linux. Windows: the daily recipes run in Git Bash; `delegate`, `fleet`, `vault-sweep` and the keystore and secrets moves need WSL2 (project inside the Linux file system), see `docs/01-getting-started.md`.
 
 You answer `project`, `brain_lang` and `chat_lang`; the agent fills `stack` and
 `source_dir`. `tools` is a comma-separated list (`claude`, `gemini`, `copilot`,

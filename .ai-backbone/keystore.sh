@@ -307,7 +307,7 @@ linux_put() {
 # Cred* functions. The account travels in an environment variable and the
 # secret on stdin and stdout, so neither is in a command line, and no log line
 # prints a value. The blob limit is 2560 bytes (CRED_MAX_CREDENTIAL_BLOB_SIZE).
-# Exit codes of the helper: 0 ok, 1 absent, 2 anything else (too large, denied).
+# Exit codes of the helper: 0 ok, 1 absent, 2 anything else (denied), 3 too large (spec 062).
 win_ps() {
   local mode=$1 ps
   command -v powershell.exe >/dev/null 2>&1 || return 2
@@ -355,7 +355,7 @@ public static class AibCred {
     $ms = New-Object IO.MemoryStream
     [Console]::OpenStandardInput().CopyTo($ms)
     $b = $ms.ToArray()
-    if ($b.Length -gt 2560) { exit 2 }
+    if ($b.Length -gt 2560) { exit 3 }
     $h = [Runtime.InteropServices.Marshal]::AllocHGlobal([Math]::Max($b.Length, 1))
     try {
       if ($b.Length -gt 0) { [Runtime.InteropServices.Marshal]::Copy($b, 0, $h, $b.Length) }
@@ -394,7 +394,7 @@ windows_get() {
   set -e
   if [ "$rc" -ne 0 ]; then
     rm -f "$out"
-    fail_line "$account: absent"
+    if [ "$rc" -eq 1 ]; then fail_line "$account: absent"; else fail_line "$account: Credential Manager unavailable"; fi
     exit 1
   fi
   cat -- "$out"
@@ -407,10 +407,11 @@ windows_put() {
   win_ps put "$account" >/dev/null 2>&1
   rc=$?
   set -e
-  if [ "$rc" -ne 0 ]; then
-    fail_line "$account: absent"
-    exit 1
-  fi
+  case "$rc" in
+    0) ;;
+    3) fail_line "$account: too large for Credential Manager (limit 2560 bytes)"; exit 1 ;;
+    *) fail_line "$account: could not be stored in Credential Manager"; exit 1 ;;
+  esac
 }
 
 windows_delete() {

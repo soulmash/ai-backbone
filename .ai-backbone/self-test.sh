@@ -407,7 +407,7 @@ wsl_soft() {
   o=$(cd "$tmp/wslwork" && PATH="$wslbin:$PATH" just -f "$root/Justfile" -d "$tmp/wslwork" _doctor-msg key-where 2>&1) && grep -q 'secrets-to-brain' <<<"$o" && ! grep -q 'WSL2' <<<"$o" || return 1
   rmdir "$tmp/wslwork/brain"
 }
-check "on Windows the vault copy and doctor's moves say WSL2 once and never stop the caller" "wsl_soft"
+check "on Windows the vault copy says WSL2 once, the doctor's moves name the recipes, and neither stops the caller" "wsl_soft"
 check "elsewhere the WSL2 guard lets the recipe run" "PATH='$tmp/linbin':\$PATH just -f '$root/Justfile' _requires-wsl delegate"
 
 # One way to find Python, in `just _py` and in fleet.sh (issue #18): uv, python3, python, py -3,

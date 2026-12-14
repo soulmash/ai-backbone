@@ -124,7 +124,7 @@ sentence true.
 
 One PR each, smallest valuable first. Task 5 waits for the answer above.
 
-- [ ] 1. Process layer: alive, kill tree, load, memory helpers in `fleet.sh`
+- [x] 1. Process layer: alive, kill tree, load, memory helpers in `fleet.sh`
       with a Windows branch; a test per helper. Comes with the
       `windows-latest` lane for the fleet tests (#30), informational, so every
       later PR is seen running on Windows.

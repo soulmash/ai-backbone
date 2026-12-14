@@ -150,3 +150,30 @@ jobs:
       # as a failure and not the job as a cancellation.
       - run: just self-test
         timeout-minutes: ${{ matrix.suite_cap }}
+
+  # Windows, Git Bash (spec 061): the fleet's process helpers alone, the lane each
+  # later Windows task adds its checks to. Informational until ten greens in a row
+  # (spec 061, task 9): it never decides a carry, and gate.sh reads only the two
+  # "suite (...)" jobs above. No setup.sh: the runner's Git Bash and Python are
+  # what the lane needs, and just comes from Chocolatey.
+  windows:
+    needs: look
+    if: needs.look.outputs.what == 'suite'
+    name: fleet process helpers (windows-latest, informational)
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: which machine this is
+        run: echo "image ${ImageOS:-?} ${ImageVersion:-?} on $(uname -sm)"
+      - name: just
+        run: |
+          choco install just --no-progress -y
+          echo "C:/ProgramData/chocolatey/bin" >> "$GITHUB_PATH"
+      - name: somebody to commit as
+        run: |
+          git config --global user.name  "backbone self-test"
+          git config --global user.email "self-test@example.invalid"
+      - run: just self-test-lane proc
+        timeout-minutes: 10

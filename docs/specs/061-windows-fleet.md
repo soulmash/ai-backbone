@@ -32,7 +32,7 @@ Where the work is tracked: issue #28 (adapters: watcher, secret, quota, fleet
 timer) and #30 (the `windows-latest` lane). Each task below is a comment or
 sub-task there, not a new thread, and nothing here restates their text.
 
-### What blocks each recipe (read from code, not yet run on Windows)
+### What blocks each recipe (read from code; the Task Scheduler, `taskkill`, `cmdkey` and `powercfg` rows were checked on Windows 11 10.0.26300)
 
 Call sites: `rg _requires-wsl` (`secrets-to-brain`, `secrets-to-keystore`,
 `delegate`, `delegate-accept`, `delegate-drop`, `fleet`, `fleet-install`,
@@ -42,12 +42,12 @@ Call sites: `rg _requires-wsl` (`secrets-to-brain`, `secrets-to-keystore`,
 
 | Blocked | Why it needs Linux or macOS | Native Windows replacement |
 |---|---|---|
-| Timers | `fleet.sh` ~2003-2136 writes launchd plists / systemd units | `schtasks /Create /SC MINUTE`, `/Delete`, `/Query` on `ai-backbone-fleet-<name>`; the backbone marker goes in the task description |
+| Timers | `fleet.sh` ~2003-2136 writes launchd plists / systemd units | `Register-ScheduledTask` (or `schtasks /Create /XML`) on `ai-backbone-fleet-<name>`, with `/Delete` and `/Query` for the rest. `schtasks /Create` has no description flag, so the marker goes in the XML `<Description>`. The settings are explicit: start on battery, do not stop on battery, execution time limit set. The task has no stored password and runs only while the user is signed in |
 | Stay awake | `fleet.sh` ~2148 uses `caffeinate` / `systemd-inhibit` | a small PowerShell `SetThreadExecutionState` helper tied to the lane PID, or the existing "AWAKE:" warning |
 | Lane start | `fleet.sh` ~1118, 1167 use `nohup bash &`, which dies with the console | hidden `Start-Process` or `schtasks /Run` |
-| Liveness, kill, load | `kill -0`, `kill -TERM -"$pid"`, `ps -o`, `/proc` (`fleet.sh` ~112, 461, 647-682, 1750; `core.just` ~3548-3712) | one helper set with a Windows branch: `taskkill /T /PID` via `cygpath -w`, load and memory from `Get-CimInstance` |
+| Liveness, kill, load | `kill -0`, `kill -TERM -"$pid"`, `ps -o`, `/proc` (`fleet.sh` ~112, 461, 647-682, 1750; `core.just` ~3548-3712) | one helper set with a Windows branch: `taskkill /T /PID` with the Windows pid read from `/proc/<pid>/winpid` (`$!` is an MSYS id, and `cygpath -w` converts paths, not pids), run with `MSYS_NO_PATHCONV=1` so Git Bash does not rewrite `/T` and `/PID`; load and memory from `Get-CimInstance`. A test starts a child of a child and checks both are gone |
 | Worker sandbox | `_sandbox` knows `sandbox-exec` and `bwrap` only (`core.just` ~3932-3955) | not a port; see Questions |
-| Keystore | `keystore.sh` calls `security` / `secret-tool` | Credential Manager (`cmdkey` / PowerShell); spec 041, 058 task 4 |
+| Keystore | `keystore.sh` calls `security` / `secret-tool` | Credential Manager through `CredWrite` / `CredRead` from PowerShell, value on standard input. `cmdkey` cannot read a value back and takes the password as an argument; spec 041, 058 task 4 |
 
 Locks are PID files and `mkdir` directories, already portable. No `tmux` or
 `flock`.
@@ -99,9 +99,15 @@ sentence true.
       fleet-uninstall` removes only tasks carrying the backbone marker.
 - [ ] A lane started on Windows keeps running after the launching Git Bash
       window closes, and `just fleet status` lists it.
-- [ ] A running lane holds the machine awake (`powercfg /requests`) and
-      releases it when the lane ends; without PowerShell the "AWAKE:" warning
-      prints and nothing fails.
+- [ ] A running lane holds the machine awake and releases it when the lane
+      ends; without PowerShell the "AWAKE:" warning prints and nothing fails.
+      Checked by hand with `powercfg /requests` in an elevated prompt (it
+      needs one, so it is not in the automatic test).
+- [ ] Killing a lane on Windows removes a child of a child too (test starts
+      one and checks both are gone).
+- [ ] The timer task created by `fleet-install` starts on battery, is not
+      stopped when the power is unplugged, and has an explicit execution
+      time limit (read back from the task XML).
 - [ ] `fleet.sh` has no `kill -TERM -"$pid"`, `ps -o` or `/proc` outside the
       process helpers (`rg -n`); the helpers pass in `fleet-test.sh` on Linux,
       macOS and `windows-latest`.
@@ -119,7 +125,9 @@ sentence true.
 One PR each, smallest valuable first. Task 5 waits for the answer above.
 
 - [ ] 1. Process layer: alive, kill tree, load, memory helpers in `fleet.sh`
-      with a Windows branch; a test per helper.
+      with a Windows branch; a test per helper. Comes with the
+      `windows-latest` lane for the fleet tests (#30), informational, so every
+      later PR is seen running on Windows.
 - [ ] 2. Lane start and detach: hidden `Start-Process`, found by
       `fleet status`.
 - [ ] 3. Keep-awake helper (or keep the warning).
@@ -131,5 +139,5 @@ One PR each, smallest valuable first. Task 5 waits for the answer above.
       files).
 - [ ] 7. `fleet` dispatch and monitor in Git Bash.
 - [ ] 8. Keystore Windows backend.
-- [ ] 9. Self-test assertions made system-aware; fleet recipes in the
-      `windows-latest` lane (#30), informational until ten greens.
+- [ ] 9. Self-test assertions made system-aware; the `windows-latest` lane
+      (added in task 1) turns blocking after ten greens.

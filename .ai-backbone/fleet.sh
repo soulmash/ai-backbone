@@ -145,6 +145,10 @@ proc_list() {  # every process this user can see, "pid name" a line (the name ma
   if gitbash; then awk 'FNR == 1 { split(FILENAME, a, "/"); sub(/\.exe$/, ""); print a[3], $0 }' /proc/[0-9]*/exename 2>/dev/null
   else ps -A -o pid=,comm= 2>/dev/null; fi
 }
+proc_named() {  # "name name ...": the pids whose program is one of them. The name is the rest of
+  # the line after the pid, since a folder may hold a space (Git Bash: /c/Program Files/...)
+  proc_list | awk -v l=" $1 " '{ p = $1; sub(/^[ \t]*[0-9]+[ \t]+/, ""); n = split($0, a, "/"); if (index(l, " " a[n] " ")) print p }'
+}
 proc_tree() {  # pid: it and every process below it, parents before children
   if gitbash; then awk 'FNR == 1 { split(FILENAME, a, "/"); print a[3], $0 }' /proc/[0-9]*/ppid 2>/dev/null
   else ps -A -o pid=,ppid= 2>/dev/null; fi | awk -v r="$1" '{ k[$2] = k[$2] " " $1 }
@@ -769,7 +773,7 @@ AI_BACKBONE_FLEET_JOB=$job
 }
 stop_helpers() {
   local p list="" left
-  for p in $(proc_list | awk -v l=" $LOAD_HELPERS " '{ n = split($2, a, "/"); if (index(l, " " a[n] " ")) print $1 }'); do
+  for p in $(proc_named "$LOAD_HELPERS"); do
     [ "$p" = $$ ] && continue
     owned "$p" || continue
     proc_term "$p" && list="$list $p"
@@ -2836,11 +2840,11 @@ case "$cmd" in
   refill) refill "${1:-}" ;;
   _prompt) load_conf; fill_prompt "$(refill_prompt_path)" "$1" "$(int_or "$REFILL_COUNT" 4)" "$FLEET_HOME/refill/$1.stage" ;;
   _sample) sample ;;
-  # one process helper, for the self-test: _proc alive|cmd|comm|ppid|cwd|env|list|tree|kill_tree|term [pid], or load|mem
+  # one process helper, for the self-test: _proc alive|cmd|comm|ppid|cwd|env|list|tree|kill_tree|term [pid], named "<names>", or load|mem
   _proc) case "${1:-}" in
-      alive|cmd|comm|ppid|cwd|env|list|tree|kill_tree|term) "proc_$1" "${2:-}" ;;
+      alive|cmd|comm|ppid|cwd|env|list|named|tree|kill_tree|term) "proc_$1" "${2:-}" ;;
       load|mem) "sys_$1" ;;
-      *) echo "fleet: _proc alive|cmd|comm|ppid|cwd|env|list|tree|kill_tree|term <pid>, load, mem" >&2; exit 2 ;;
+      *) echo "fleet: _proc alive|cmd|comm|ppid|cwd|env|list|tree|kill_tree|term <pid>, named <names>, load, mem" >&2; exit 2 ;;
     esac ;;
   _wake) wake_line "$1" ;;
   lane) lane "$@" ;;

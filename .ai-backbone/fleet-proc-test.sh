@@ -34,7 +34,7 @@ if [ "$(uname)" = Darwin ]; then
 else
   check "proc_env: the environment it was started with" "pt_run env $pt_s | grep -qx PT_MARK=proc-test-mark"
 fi
-check "proc_list: it is listed under its name" "pt_run list | awk -v p=$pt_s '\$1 == p { n = split(\$2, a, \"/\"); if (a[n] == \"sleep\") f = 1 } END { exit !f }'"
+check "proc_list: it is listed under its name" "pt_run list > '$pt/list' 2>/dev/null; awk -v p=$pt_s '\$1 == p { n = split(\$2, a, \"/\"); if (a[n] == \"sleep\") f = 1 } END { exit !f }' '$pt/list'"
 pt_run term "$pt_s"
 check "proc_term: it stops" "pt_gone $pt_s"
 wait "$pt_s" 2>/dev/null
@@ -51,3 +51,14 @@ kill -KILL "$pt_c" "$pt_g" 2>/dev/null
 
 check "sys_load: a load average and a CPU count" "pt_run load > '$pt/load' && grep -qE '^load5=[0-9]+(\\.[0-9]+)?\$' '$pt/load' && grep -qE '^cpus=[1-9][0-9]*\$' '$pt/load'"
 check "sys_mem: the free share of memory and its megabytes" "pt_run mem > '$pt/mem' && awk -F= '\$1 == \"mem_free_pct\" && \$2 ~ /^[0-9]+\$/ && \$2 <= 100 { p = 1 } \$1 == \"mem_free_mb\" && \$2 ~ /^[0-9]+\$/ { m = 1 } END { exit !(p && m) }' '$pt/mem'"
+
+# proc_spawn (spec 061, task 2): a lane starts detached and its PID is the one the run record keeps.
+printf 'sleep 300\n' > "$pt/spawn.sh"
+if [ "$(uname -o 2>/dev/null)" = Msys ]; then
+  check "proc_spawn: Windows start is a hidden Start-Process of bash, not nohup" "FLEET_SPAWN_DRY=1 pt_run spawn '$pt/spawn.sh' lane 'a b' | grep -q \"Start-Process -FilePath '.*bash.exe' -ArgumentList '\\\"[^']*spawn.sh\\\" \\\"lane\\\" \\\"a b\\\"' -WindowStyle Hidden -PassThru\""
+fi
+pt_sp=$(pt_run spawn "$pt/spawn.sh")
+check "proc_spawn: it prints the PID of a live process running the script" "[ -n '$pt_sp' ] && kill -0 '$pt_sp' && pt_run cmd '$pt_sp' | grep -q spawn.sh"
+check "proc_spawn: it is found by proc_list, as fleet status finds a lane" "pt_run list > '$pt/list' 2>/dev/null; awk -v p='$pt_sp' '\$1 == p { f = 1 } END { exit !f }' '$pt/list'"
+pt_run kill_tree "$pt_sp"
+check "proc_spawn: it stops with the tree kill" "pt_gone $pt_sp"

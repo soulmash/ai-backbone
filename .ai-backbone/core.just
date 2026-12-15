@@ -49,9 +49,9 @@ _browser command *args:
     if [ "$1" = close ]; then
       node .ai-backbone/browser.mjs "$@" >"$out" 2>&1 &
     elif [ "${AI_BACKBONE_OFFLINE:-}" = 1 ]; then
-      npx --loglevel=warn --offline --yes --package playwright-core@1.65.1 node .ai-backbone/browser.mjs "$@" >"$out" 2>&1 &
+      npx --loglevel=warn --offline --yes --package playwright-core@1.66.0 node .ai-backbone/browser.mjs "$@" >"$out" 2>&1 &
     else
-      npx --loglevel=warn --yes --package playwright-core@1.65.1 node .ai-backbone/browser.mjs "$@" >"$out" 2>&1 &
+      npx --loglevel=warn --yes --package playwright-core@1.66.0 node .ai-backbone/browser.mjs "$@" >"$out" 2>&1 &
     fi
     job=$!
     ( sleep 120 & echo "$!" > "$out.sleep"; wait "$!"; [ -e "$out.done" ] || kill "$job" 2>/dev/null ) >/dev/null 2>&1 &
@@ -482,7 +482,7 @@ doctor:
     if just _browser executable >/dev/null 2>&1; then
       echo "  ok    Chromium (Playwright)"
     else
-      echo "  warn  Chromium (Playwright) missing -> npx --yes playwright-core@1.65.1 install chromium"
+      echo "  warn  Chromium (Playwright) missing -> npx --yes playwright-core@1.66.0 install chromium"
     fi
     # A pin ahead of what is installed: the row says the version in use, and
     # this machine runs an older one, so every check on it tests something the

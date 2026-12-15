@@ -177,3 +177,5 @@ jobs:
           git config --global user.email "self-test@example.invalid"
       - run: just self-test-lane proc
         timeout-minutes: 10
+      - run: just self-test-lane fleetwin
+        timeout-minutes: 10

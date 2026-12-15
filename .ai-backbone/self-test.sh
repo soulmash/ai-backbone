@@ -206,7 +206,7 @@ lane_wants() {
     all) return 0 ;;
     rest)
       case "$id" in
-        suite|project|budget|save|clone|local|stable|session|radar|lint|plain|checks|build|flutter|ideas|notes|b27|b28|walk|fleet|proc|fleetdisk|ports|panel|clash|profile|leaks|clean|inbox|recall|doctorwin|case) return 0 ;;
+        suite|project|budget|save|clone|local|stable|session|radar|lint|plain|checks|build|flutter|ideas|notes|b27|b28|walk|fleet|proc|fleetwin|fleetdisk|ports|panel|clash|profile|leaks|clean|inbox|recall|doctorwin|case) return 0 ;;
       esac
       return 1 ;;
     delegate) [ "$id" = delegate ] || [ "$id" = sccache ] || [ "$id" = sbxgit ] || [ "$id" = slots ]; return ;;
@@ -227,6 +227,7 @@ lane_wants() {
     fleet) [ "$id" = fleet ]; return ;;
     # The fleet's process helpers alone: the lane the windows-latest job runs (spec 061).
     proc) [ "$id" = proc ]; return ;;
+    fleetwin) [ "$id" = fleetwin ]; return ;;
     versions) [ "$id" = versions ]; return ;;
     clone) [ "$id" = clone ]; return ;;
     fleetdisk) [ "$id" = fleetdisk ]; return ;;
@@ -387,7 +388,7 @@ wslbin="$tmp/wslbin"; mkdir -p "$wslbin" "$tmp/wslwork"
 printf '#!/bin/sh\necho MINGW64_NT-10.0.26300\n' > "$wslbin/uname"; chmod +x "$wslbin/uname"
 wsl_refused() {
   local r out rc
-  for r in delegate delegate-accept delegate-drop fleet fleet-install fleet-uninstall fleet-watch secrets-to-keystore secrets-to-brain vault-sweep vault-sweep-install vault-sweep-remove; do
+  for r in delegate delegate-accept delegate-drop fleet-install fleet-uninstall fleet-watch secrets-to-keystore secrets-to-brain vault-sweep vault-sweep-install vault-sweep-remove; do
     out=$(cd "$tmp/wslwork" && PATH="$wslbin:$PATH" just -f "$root/Justfile" -d "$tmp/wslwork" "$r" 2>&1); rc=$?
     [ "$rc" -eq 2 ] && grep -q "just $r needs WSL2 on Windows" <<<"$out" || { echo "$r: rc=$rc $out"; return 1; }
   done
@@ -9603,6 +9604,12 @@ fi
 if lane_wants fleet; then
 section "the fleet (spec 050)"
 source "$root/.ai-backbone/fleet-test.sh"
+cd "$root" || exit 1
+
+fi
+if lane_wants fleetwin; then
+section "the fleet on Windows: status and one dispatch (spec 061)"
+source "$root/.ai-backbone/fleet-win-test.sh"
 cd "$root" || exit 1
 
 fi

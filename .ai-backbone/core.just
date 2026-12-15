@@ -4995,7 +4995,7 @@ delegate-drop branch="": (_requires-wsl "delegate-drop")
 [group('session')]
 [no-exit-message]
 [positional-arguments]
-fleet *args: (_requires-wsl "fleet")
+fleet *args:
     #!/usr/bin/env bash
     set -uo pipefail
     export FLEET_CONF="${FLEET_CONF:-$PWD/.ai-backbone/fleet.conf}"

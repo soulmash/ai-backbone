@@ -2256,7 +2256,7 @@ put_file() {  # path text: written only when it differs; prints new, changed or 
 }
 fleet_install() {
   load_conf
-  local sys name sec cmd f g st uid rec loaded tn
+  local sys name sec cmd f g st g_st uid rec loaded tn
   sys=$(os)
   case "$sys" in Darwin|Linux) ;;
     MINGW*|MSYS*|CYGWIN*)

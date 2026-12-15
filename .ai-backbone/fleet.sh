@@ -144,6 +144,10 @@ proc_list() {  # every process this user can see, "pid name" a line (the name ma
   if gitbash; then awk 'FNR == 1 { split(FILENAME, a, "/"); sub(/\.exe$/, ""); print a[3], $0 }' /proc/[0-9]*/exename 2>/dev/null
   else ps -A -o pid=,comm= 2>/dev/null; fi
 }
+proc_named() {  # "name name ...": the pids whose program is one of them. The name is the rest of
+  # the line after the pid, since a folder may hold a space (Git Bash: /c/Program Files/...)
+  proc_list | awk -v l=" $1 " '{ p = $1; sub(/^[ \t]*[0-9]+[ \t]+/, ""); n = split($0, a, "/"); if (index(l, " " a[n] " ")) print p }'
+}
 proc_tree() {  # pid: it and every process below it, parents before children
   if gitbash; then awk 'FNR == 1 { split(FILENAME, a, "/"); print a[3], $0 }' /proc/[0-9]*/ppid 2>/dev/null
   else ps -A -o pid=,ppid= 2>/dev/null; fi | awk -v r="$1" '{ k[$2] = k[$2] " " $1 }
@@ -577,6 +581,7 @@ scc_call() {  # seconds port args...: one sccache call, stopped after the second
   local s=$1 port=$2 pid watch rc; shift 2
   # The stable folder and no idle timeout, as _sccache-stable gives: a call that starts a server starts that kind.
   ( unset SCCACHE_SERVER_UDS; export TMPDIR="$HOME/.cache/sccache-tmp" SCCACHE_IDLE_TIMEOUT=0 SCCACHE_SERVER_PORT="$port"; exec sccache "$@" ) > /dev/null 2>&1 < /dev/null &
+  pid=$!
   ( sleep "$s"; kill "$pid" 2> /dev/null ) > /dev/null 2>&1 < /dev/null &
   watch=$!
   wait "$pid"; rc=$?
@@ -795,7 +800,7 @@ AI_BACKBONE_FLEET_JOB=$job
 }
 stop_helpers() {
   local p list="" left
-  for p in $(proc_list | awk -v l=" $LOAD_HELPERS " '{ n = split($2, a, "/"); if (index(l, " " a[n] " ")) print $1 }'); do
+  for p in $(proc_named "$LOAD_HELPERS"); do
     [ "$p" = $$ ] && continue
     owned "$p" || continue
     proc_term "$p" && list="$list $p"
@@ -1365,6 +1370,7 @@ planner_run() {  # pool, prompt file, stage: the planner's exit, 124 after REFIL
     if [ -n "$REFILL_PLANNER" ]; then cd "$CONF_ROOT" && exec bash -c "$REFILL_PLANNER" < "$2"
     else planner_claude "$2" "$3"; fi
   ) > "$LOG_DIR/refill-$1.out" 2>&1 &
+  pid=$!
   while kill -0 "$pid" 2>/dev/null && [ $i -lt "$lim" ]; do sleep 0.2; i=$((i + 1)); done
   if proc_alive "$pid"; then proc_term "$pid"; sleep 1; kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; return 124; fi
   wait "$pid"
@@ -1522,6 +1528,7 @@ provider_read() {  # pool, out file: the usage JSON in the file, else 1 and the 
       claude_usage > "$2" 2> "$2.err" < /dev/null & ;;
     *) echo "unknown provider '$kind' (codexbar, claude or none)"; return 1 ;;
   esac
+  pid=$!
   # One watcher sleeps the limit, then stops the provider; a sleep polled five times a second
   # started a program that often, and on Windows a 1 s limit took over 5 s. When the provider
   # ends first, the sleep is stopped by its own number, kept in a file, and a .done file keeps
@@ -2776,12 +2783,12 @@ case "$cmd" in
   refill) refill "${1:-}" ;;
   _prompt) load_conf; fill_prompt "$(refill_prompt_path)" "$1" "$(int_or "$REFILL_COUNT" 4)" "$FLEET_HOME/refill/$1.stage" ;;
   _sample) sample ;;
-  # one process helper, for the self-test: _proc alive|cmd|comm|ppid|cwd|env|list|tree|kill_tree|term [pid], spawn <script> [args], or load|mem
+  # one process helper, for the self-test: _proc alive|cmd|comm|ppid|cwd|env|list|tree|kill_tree|term [pid], named "<names>", spawn <script> [args], or load|mem
   _proc) case "${1:-}" in
-      alive|cmd|comm|ppid|cwd|env|list|tree|kill_tree|term) "proc_$1" "${2:-}" ;;
+      alive|cmd|comm|ppid|cwd|env|list|named|tree|kill_tree|term) "proc_$1" "${2:-}" ;;
       spawn) shift; proc_spawn "$@" ;;
       load|mem) "sys_$1" ;;
-      *) echo "fleet: _proc alive|cmd|comm|ppid|cwd|env|list|tree|kill_tree|term <pid>, load, mem" >&2; exit 2 ;;
+      *) echo "fleet: _proc alive|cmd|comm|ppid|cwd|env|list|tree|kill_tree|term <pid>, named <names>, spawn <script> [args], load, mem" >&2; exit 2 ;;
     esac ;;
   _wake) wake_line "$1" ;;
   lane) lane "$@" ;;

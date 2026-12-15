@@ -39,6 +39,15 @@ pt_run term "$pt_s"
 check "proc_term: it stops" "pt_gone $pt_s"
 wait "$pt_s" 2>/dev/null
 
+# A program whose folder holds a space (Git Bash: /c/Program Files/...) is still found by name.
+mkdir -p "$pt/with space"; pt_bin=$(command -v sleep)
+cp "$pt_bin" "$pt/with space/" 2>/dev/null; cp "$pt_bin.exe" "$pt/with space/" 2>/dev/null
+"$pt/with space/sleep" 300 > /dev/null 2>&1 &
+pt_sp=$!
+sleep 0.5
+check "proc_named: a program in a folder with a space is found by its name" "pt_run named 'yes sleep' | grep -qx '$pt_sp'"
+kill -KILL "$pt_sp" 2>/dev/null; wait "$pt_sp" 2>/dev/null
+
 # A child of a child: the child leads a process group of its own (as the delegate's worker
 # does), the grandchild is in it. Both must be gone after a tree kill (spec 061 acceptance).
 ( set -m; bash -c 'sleep 300 & echo "$!" > "$1/grandchild"; sleep 301' pt-tree "$pt" > /dev/null 2>&1 & echo "$!" > "$pt/child" )

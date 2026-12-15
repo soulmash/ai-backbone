@@ -385,7 +385,7 @@ wslbin="$tmp/wslbin"; mkdir -p "$wslbin" "$tmp/wslwork"
 printf '#!/bin/sh\necho MINGW64_NT-10.0.26300\n' > "$wslbin/uname"; chmod +x "$wslbin/uname"
 wsl_refused() {
   local r out rc
-  for r in delegate delegate-accept delegate-drop fleet fleet-install fleet-uninstall fleet-watch secrets-to-keystore secrets-to-brain vault-sweep vault-sweep-install vault-sweep-remove; do
+  for r in delegate-accept delegate-drop fleet fleet-install fleet-uninstall fleet-watch secrets-to-keystore secrets-to-brain vault-sweep vault-sweep-install vault-sweep-remove; do
     out=$(cd "$tmp/wslwork" && PATH="$wslbin:$PATH" just -f "$root/Justfile" -d "$tmp/wslwork" "$r" 2>&1); rc=$?
     [ "$rc" -eq 2 ] && grep -q "just $r needs WSL2 on Windows" <<<"$out" || { echo "$r: rc=$rc $out"; return 1; }
   done
@@ -7891,6 +7891,22 @@ check "DELEGATE_SANDBOX=on for a worker without a profile refuses and names why"
   "out=\$(env DELEGATE_SANDBOX=on HOME='$dhome' PATH='$dbin:$PATH' WORKER=grok just -f '$root/Justfile' -d '$dproj' delegate 'x' 2>&1); [ \$? -ne 0 ] && grep -q 'refuses: DELEGATE_SANDBOX=on has rules for opencode and kimi only' <<<\"\$out\""
 check "and off by default for grok" \
   "out=\$(env -u DELEGATE_SANDBOX HOME='$dhome' PATH='$dbin:$PATH' FAKE_WORKER_MODE=ok WORKER=grok just -f '$root/Justfile' -d '$dproj' delegate 'add a line' 2>&1); grep -qx 'sandbox: off (the default for grok)' <<<\"\$out\""
+# Native Windows (spec 061, decision 2): no sandbox there, so delegate runs only
+# on the unfenced rung, DELEGATE_SANDBOX=off plus the typed sentence. The stand-in
+# uname from the WSL2 checks says MINGW; the rest of the run is this machine's.
+d_new winrefuse
+check "on Windows without the unfenced opt-in, delegate exits 2 with one line and no branch" \
+  "out=\$(env -u DELEGATE_SANDBOX -u DELEGATE_UNFENCED HOME='$dhome' PATH='$wslbin:$dbin:$PATH' WORKER=grok just -f '$root/Justfile' -d '$dproj' delegate 'x' 2>&1); rc=\$?; [ \$rc -eq 2 ] && [ \"\$(grep -c . <<<\"\$out\")\" -eq 1 ] && grep -q 'inside WSL2, or opt in .*DELEGATE_UNFENCED=' <<<\"\$out\" && [ -z \"\$(git -C '$dproj' branch --list 'delegate/*')\" ]"
+check "on Windows DELEGATE_SANDBOX=off with a wrong sentence is no opt-in" \
+  "out=\$(env DELEGATE_SANDBOX=off DELEGATE_UNFENCED=yes HOME='$dhome' PATH='$wslbin:$dbin:$PATH' WORKER=grok just -f '$root/Justfile' -d '$dproj' delegate 'x' 2>&1); [ \$? -eq 2 ] && [ -z \"\$(git -C '$dproj' branch --list 'delegate/*')\" ]"
+check "on Windows DELEGATE_SANDBOX=on never falls back to an unfenced run" \
+  "out=\$(env DELEGATE_SANDBOX=on DELEGATE_UNFENCED='I accept an unfenced worker on this machine' HOME='$dhome' PATH='$wslbin:$dbin:$PATH' WORKER=opencode just -f '$root/Justfile' -d '$dproj' delegate 'x' 2>&1); [ \$? -eq 2 ] && [ -z \"\$(git -C '$dproj' branch --list 'delegate/*')\" ]"
+d_new winok
+PATH="$wslbin:$PATH" DELEGATE_UNFENCED="I accept an unfenced worker on this machine" d_run ok grok "" delegate "add a line" </dev/null
+check "with the opt-in the worker runs under a warning that names what it reaches" \
+  "[ \$d_rc -eq 0 ] && grep -q '^WARNING: no sandbox.*every file you can read.*keys.*push as you' <<<\"\$d_out\" && grep -qx 'sandbox: none (unfenced on native Windows, DELEGATE_UNFENCED)' <<<\"\$d_out\" && [ -n \"\$(git -C '$dproj' branch --list 'delegate/*')\" ]"
+check "_sandbox choice is wsl2 on Windows and the tool elsewhere" \
+  "[ \"\$(PATH='$wslbin':\$PATH just -f '$root/Justfile' _sandbox choice)\" = wsl2 ] && [ \"\$(PATH='$tmp/linbin':\$PATH just -f '$root/Justfile' _sandbox choice)\" = \"\$(PATH='$tmp/linbin':\$PATH just -f '$root/Justfile' _sandbox tool)\" ]"
 sbx_tool=$(just -f "$root/Justfile" _sandbox tool)
 if [ "$sbx_tool" = none ]; then
   echo "  skipped: the sandbox checks need macOS sandbox-exec or Linux bubblewrap, and this machine has neither"

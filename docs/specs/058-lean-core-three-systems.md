@@ -59,9 +59,11 @@ included. **WSL2 is optional**: it is the Linux path, and since the suite is
 green on Debian and Ubuntu it is expected to pass there too, but nobody needs
 it. The one exception is the fleet's `delegate` workers: there is no sandbox
 on native Windows like macOS's or Linux's, and an unsandboxed worker with
-write access is not a default we ship, so on Windows they run in WSL2 until a
-later spec finds a sandbox. The contributor who owns the `windows` label
-keeps it.
+write access is not a default we ship. Spec 061 decides it: fenced work goes
+through WSL2, where the Linux sandbox applies; an unfenced worker on native
+Windows runs only when the person opts in in writing (`DELEGATE_SANDBOX=off`
+plus the typed sentence in `DELEGATE_UNFENCED`), after a warning naming what
+it can reach. The contributor who owns the `windows` label keeps it.
 
 ## Who does it
 
@@ -73,7 +75,8 @@ focus is elsewhere for now.
 ## Not doing
 
 - A PowerShell version of any recipe.
-- Unsandboxed workers on native Windows.
+- Unsandboxed workers on native Windows by default (the written opt-in of
+  spec 061 is the only way to one).
 - Removing a rule from §7 (safety) or any ask-first rule, whatever its use.
 
 ## Tasks

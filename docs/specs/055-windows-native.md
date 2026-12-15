@@ -17,9 +17,11 @@ The backbone runs on Windows again, in two tiers:
    session-start`, `session-end`, `save`, `publish`, `spec`, `recall`,
    `inbox`, `doctor`, `sync-rules`, `template-update`, `update-map` and the
    quota reading work in Git Bash with Git for Windows, `just`, `uv` and
-   Python. Everything else (the fleet's dispatcher, `delegate` and its
-   sandbox, the keystore move, the vault copy) says in one line that it needs
-   WSL2 on Windows, instead of failing halfway.
+   Python. Everything else still unported (the fleet's dispatcher, the
+   keystore move, the vault copy) says in one line that it needs WSL2 on
+   Windows, instead of failing halfway. `delegate` gates itself instead
+   (spec 061): without the written unfenced opt-in it exits 2 with one line
+   naming WSL2 and the opt-in.
 
 A `windows-latest` CI lane runs only the checks of tier 2 (a smoke lane, at
 most 15 minutes). It is informational until it has been green on ten runs in
@@ -45,10 +47,12 @@ Git Bash is already what Claude Code on Windows runs its commands in.
 
 ## Not doing
 
-- The fleet's dispatcher, `delegate` workers and their sandbox on native
-  Windows. There is no sandbox there like macOS's or Linux's; an unsandboxed
-  worker with repository write access is not a default we ship. They run in
-  WSL2. A later spec may add them behind an explicit, loud opt-in.
+- A sandbox for `delegate` workers on native Windows. There is none there
+  like macOS's or Linux's; an unsandboxed worker with repository write access
+  is not a default we ship. Spec 061 is the later spec: fenced `delegate`
+  work goes through WSL2; an unfenced worker on Windows runs only under the
+  written opt-in in 061's Decisions (`DELEGATE_SANDBOX=off` plus the typed
+  sentence in `DELEGATE_UNFENCED`); the fleet is ported there task by task.
 - The keystore move on native Windows (Credential Manager): later spec.
 - The full suite on `windows-latest`.
 - Windows on ARM measurements.
@@ -83,8 +87,9 @@ Git Bash is already what Claude Code on Windows runs its commands in.
 
 - [ ] Every tier-2 recipe runs in Git Bash on Windows 11 and on
       `windows-latest`; the smoke lane is green.
-- [ ] A recipe outside tier 2 on native Windows prints "needs WSL2" and exits
-      2 without changing a file.
+- [ ] A recipe still guarded on native Windows (outside tier 2 and not yet
+      ported by spec 061) prints "needs WSL2" and exits 2 without changing a
+      file.
 - [ ] `just self-test` in WSL2 has the same failures as on Linux, measured
       and written in the release notes.
 - [ ] The docs say which tier each command is in.

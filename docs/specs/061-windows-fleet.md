@@ -149,9 +149,11 @@ One PR each, smallest valuable first.
 - [ ] 3. Keep-awake helper (or keep the warning).
 - [ ] 4. Task Scheduler adapter: `fleet-install` / `-uninstall` / `-watch`,
       `vault-sweep*`; update the refusal assertions.
-- [ ] 5. Sandbox decisions: `_sandbox` returns a Windows choice (WSL2 for
+- [x] 5. Sandbox decisions: `_sandbox` returns a Windows choice (WSL2 for
       fenced work, the written opt-in for unfenced); amend 055 and 058 in the
-      same PR.
+      same PR. `_sandbox choice` prints `wsl2` on native Windows; the rung is
+      named `unfenced` and its typed confirmation is the sentence
+      `DELEGATE_UNFENCED="I accept an unfenced worker on this machine"`.
 - [ ] 6. `delegate-accept` and `delegate-drop` on Windows (long paths, open
       files).
 - [ ] 7. `fleet` dispatch and monitor in Git Bash.

@@ -12,7 +12,7 @@ check = "recipe syntax, [group] attributes, whether --list output changed, and w
 [[watch]]
 name = "prek"
 source = "pypi:prek"
-pin = "0.6.0"
+pin = "0.6.1"
 why = "runs the git hooks: lint before a commit, and the secret scanner"
 check = "whether .pre-commit-config.yaml is still read the same way"
 
@@ -34,7 +34,7 @@ check = "whether the query commands or the output folder changed"
 [[watch]]
 name = "uv"
 source = "pypi:uv"
-pin = "0.13.13"
+pin = "0.13.15"
 why = "installs just, prek and graphify, and finds the Python the helpers run on"
 check = "whether `uv tool install`, `uv tool upgrade` and `uv python find` still answer the way setup.sh and _py read them"
 

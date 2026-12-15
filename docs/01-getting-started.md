@@ -374,6 +374,14 @@ server lives on in the job's deleted temp folder; if the sandbox cannot reach
 it, the job builds with `RUSTC_WRAPPER` empty and the report says so in an
 `sccache:` line.
 
+Native Windows (Git Bash) has no such sandbox. Run `just delegate` inside
+WSL2 for fenced work. An unfenced worker on native Windows runs only when you
+set both `DELEGATE_SANDBOX=off` and
+`DELEGATE_UNFENCED="I accept an unfenced worker on this machine"`. The job
+then prints a warning that the worker can read every file you can read, use
+your keys and push as you, and the report says `sandbox: none`. Without both,
+`just delegate` exits 2 with one line that says this (spec 061).
+
 A new project, and `just template-update` on one already there, add Claude
 Code allow rules for those four commands when `WORKER` is set. A rule the
 project already wrote stays. With `WORKER` unset or `off`, that file is left

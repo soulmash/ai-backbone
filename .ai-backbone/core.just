@@ -2053,7 +2053,7 @@ _delegate-fallback:
 [group('session')]
 [no-exit-message]
 [positional-arguments]
-delegate task="" fork-task="": (_requires-wsl "delegate")
+delegate task="" fork-task="":
     #!/usr/bin/env bash
     set -euo pipefail
     task="${1:-}"
@@ -2183,6 +2183,23 @@ delegate task="" fork-task="": (_requires-wsl "delegate")
     # profile refuses (~/.grok, ~/.claude, ~/.gemini, the keychain), so on is
     # refused for them rather than run broken. Checked before the branch.
     sandbox=${DELEGATE_SANDBOX:-}
+    sandbox_just() { just --justfile "{{justfile()}}" --working-directory "$PWD" _sandbox "$@"; }
+    # Native Windows has no operating-system sandbox (spec 061, decision 2).
+    # Fenced work goes through WSL2. The unfenced worker is one rung of its
+    # own, "unfenced": DELEGATE_SANDBOX=off plus the typed sentence in
+    # DELEGATE_UNFENCED, set by the person on their own machine. Anything
+    # else exits 2 with one line, before a branch exists; there is no silent
+    # fallback from fenced to unfenced. Other systems are untouched.
+    unfenced=0
+    if [ "$(sandbox_just choice)" = wsl2 ]; then
+      unfenced_sentence="I accept an unfenced worker on this machine"
+      if [ "$sandbox" != off ] || [ "${DELEGATE_UNFENCED:-}" != "$unfenced_sentence" ]; then
+        echo "refuses: native Windows has no sandbox for $worker; run just delegate inside WSL2, or opt in to an unfenced worker with DELEGATE_SANDBOX=off DELEGATE_UNFENCED=\"$unfenced_sentence\" (spec 061)"
+        exit 2
+      fi
+      unfenced=1
+      echo "WARNING: no sandbox. $worker runs unfenced (rung: unfenced, DELEGATE_UNFENCED): it can read every file you can read, use your keys and tokens, and push as you."
+    fi
     if [ -z "$sandbox" ]; then
       case "$worker" in opencode|kimi) sandbox=on ;; *) sandbox=off ;; esac
     fi
@@ -2190,7 +2207,6 @@ delegate task="" fork-task="": (_requires-wsl "delegate")
       on|off) ;;
       *) echo "refuses: DELEGATE_SANDBOX must be on or off"; exit 1 ;;
     esac
-    sandbox_just() { just --justfile "{{justfile()}}" --working-directory "$PWD" _sandbox "$@"; }
     sandbox_tool=""
     sandbox_profile=""
     sandbox_tmp=""
@@ -3874,6 +3890,7 @@ delegate task="" fork-task="": (_requires-wsl "delegate")
     rm -f "$grok_bin_new"
     # Which profile the worker ran under, so the report says it.
     if [ "$sandbox" = on ]; then echo "sandbox: $sandbox_tool, profile $sandbox_profile"
+    elif [ "$unfenced" -eq 1 ]; then echo "sandbox: none (unfenced on native Windows, DELEGATE_UNFENCED)"
     elif [ -n "${DELEGATE_SANDBOX:-}" ]; then echo "sandbox: off (DELEGATE_SANDBOX=off)"
     else echo "sandbox: off (the default for $worker)"; fi
     if [ -n "$sccache_note" ]; then echo "$sccache_note"; fi
@@ -3930,7 +3947,8 @@ _sccache-stable port:
 
 # The operating-system sandbox of a delegate worker (DELEGATE_SANDBOX).
 # `_sandbox tool` prints seatbelt (macOS sandbox-exec), bwrap (Linux
-# bubblewrap) or none. `_sandbox profile <out> --repo <dir> [--worker <name>]
+# bubblewrap) or none; `_sandbox choice` prints the same, or wsl2 on native
+# Windows. `_sandbox profile <out> --repo <dir> [--worker <name>]
 # [--tmp <dir>] [--ro <path>]... [--rw <path>]... [--deny-write <path>]...
 # [--log <file>]... [--view <link>]...` writes one job's profile: a Seatbelt profile on macOS,
 # bubblewrap arguments one per line on Linux. The command deny lists and the prompt are text a
@@ -4296,6 +4314,16 @@ _sandbox *args:
     [ $# -gt 0 ] && shift
     case "$cmd" in
       tool) tool ;;
+      # Where fenced work runs here (spec 061): seatbelt or bwrap on this
+      # machine, wsl2 on native Windows (no sandbox in Git Bash; the Linux one
+      # applies inside WSL2), none elsewhere. `tool` keeps saying none on
+      # Windows: no profile can be written there.
+      choice)
+        case "$(uname -s)" in
+          MINGW*|MSYS*|CYGWIN*) echo wsl2 ;;
+          *) tool ;;
+        esac
+        ;;
       profile)
         [ $# -ge 1 ] || die "_sandbox profile <out> --repo <dir> ..."
         out=$1; shift
@@ -4307,7 +4335,7 @@ _sandbox *args:
           *) die "no operating-system sandbox here: macOS needs /usr/bin/sandbox-exec, Linux needs bubblewrap (bwrap). Install it, or set DELEGATE_SANDBOX=off to run this worker unsandboxed" ;;
         esac
         ;;
-      *) die "_sandbox tool | profile <out> --repo <dir> ..." ;;
+      *) die "_sandbox tool | choice | profile <out> --repo <dir> ..." ;;
     esac
 
 # The TCP listeners on this machine, one per line as "<pid> <command> <port>".
@@ -10725,7 +10753,7 @@ _manifest file section:
     @awk -v s="[$2]" '/^\[/ {on=($0==s); next} on && !/^#/ && NF { n=split($0, a, / -> /); print a[1] "\t" (n>1 ? a[2] : a[1]) }' "$1"
 
 # Native Windows (Git Bash) runs the daily commands; these recipes need WSL2
-# (spec 055): a worker there would run with no sandbox, and the keystore, the
+# (spec 055; `delegate` left this list in spec 061 and gates itself): the keystore, the
 # fleet's dispatcher and the vault copy are written for Linux and macOS. One
 # line and exit 2, before the recipe has changed a file.
 [no-exit-message]

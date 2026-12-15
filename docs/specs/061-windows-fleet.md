@@ -128,7 +128,7 @@ One PR each, smallest valuable first. Task 5 waits for the answer above.
       with a Windows branch; a test per helper. Comes with the
       `windows-latest` lane for the fleet tests (#30), informational, so every
       later PR is seen running on Windows.
-- [ ] 2. Lane start and detach: hidden `Start-Process`, found by
+- [x] 2. Lane start and detach: hidden `Start-Process`, found by
       `fleet status`.
 - [ ] 3. Keep-awake helper (or keep the warning).
 - [ ] 4. Task Scheduler adapter: `fleet-install` / `-uninstall` / `-watch`,

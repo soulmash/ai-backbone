@@ -164,6 +164,34 @@ proc_kill_tree() {
   done
   return 0
 }
+# Start "bash <script> <args...>" detached, stdin/stdout/stderr empty, and print its PID (spec 061, task 2).
+# Linux and macOS: nohup in the background, as before. Git Bash: `nohup ... &` dies with the
+# console window, so a hidden, console-less bash is started by PowerShell's Start-Process (it
+# is not a child of the Git Bash window, so closing that leaves it running) and its Windows
+# pid is mapped back to the MSYS pid that kill, /proc and the run records use.
+# FLEET_SPAWN_DRY=1 prints the PowerShell command line instead of running it (the self-test).
+proc_spawn_ps() {  # script args...: the PowerShell command text
+  local a="" x q="'"
+  for x in "$@"; do x=$(cygpath -m "$x" 2>/dev/null || printf '%s' "$x"); a="$a \"$x\""; done
+  a=${a# }; a=${a//$q/$q$q}
+  printf '%s' "\$p = Start-Process -FilePath '$(cygpath -w "$BASH" 2>/dev/null)' -ArgumentList '$a' -WindowStyle Hidden -PassThru; \$p.Id"
+}
+proc_spawn() {
+  local ps w p i=0
+  if ! gitbash; then nohup bash "$@" < /dev/null > /dev/null 2>&1 & echo $!; return 0; fi
+  ps=$(proc_spawn_ps "$@")
+  [ -n "${FLEET_SPAWN_DRY:-}" ] && { printf '%s\n' "$ps"; return 0; }
+  command -v powershell.exe > /dev/null 2>&1 || { nohup bash "$@" < /dev/null > /dev/null 2>&1 & echo $!; return 0; }
+  w=$(powershell.exe -NoProfile -NonInteractive -Command "$ps" 2>/dev/null | tr -d '\r' | tail -1)
+  case "$w" in ''|*[!0-9]*) return 1 ;; esac
+  while [ $i -lt 50 ]; do   # its MSYS pid shows in /proc once it is up
+    for p in /proc/[0-9]*; do
+      [ "$(cat "$p/winpid" 2>/dev/null)" = "$w" ] && { echo "${p#/proc/}"; return 0; }
+    done
+    sleep 0.1; i=$((i + 1))
+  done
+  return 1
+}
 proc_term() {  # pid: ask it to stop; on Windows its whole tree, which an MSYS TERM would not reach
   if gitbash; then proc_kill_tree "$1"; else kill -TERM "$1" 2>/dev/null; fi
 }
@@ -549,7 +577,6 @@ scc_call() {  # seconds port args...: one sccache call, stopped after the second
   local s=$1 port=$2 pid watch rc; shift 2
   # The stable folder and no idle timeout, as _sccache-stable gives: a call that starts a server starts that kind.
   ( unset SCCACHE_SERVER_UDS; export TMPDIR="$HOME/.cache/sccache-tmp" SCCACHE_IDLE_TIMEOUT=0 SCCACHE_SERVER_PORT="$port"; exec sccache "$@" ) > /dev/null 2>&1 < /dev/null &
-  pid=$!
   ( sleep "$s"; kill "$pid" 2> /dev/null ) > /dev/null 2>&1 < /dev/null &
   watch=$!
   wait "$pid"; rc=$?
@@ -1211,8 +1238,7 @@ start_job() {  # pool, queued file, repository
   dst="$q/$pool--$nm.job"
   { body "$f"; [ -n "$TASK_RULES" ] && printf '\n%s\n' "$TASK_RULES"; } > "${dst%.job}.task"
   mv "$f" "$dst"
-  FLEET_HOME=$FLEET_HOME FLEET_CONF=$FLEET_CONF nohup bash "$FLEET_HOME/bin/fleet.sh" lane "$dst" < /dev/null > /dev/null 2>&1 &
-  pid=$!
+  pid=$(FLEET_HOME=$FLEET_HOME FLEET_CONF=$FLEET_CONF proc_spawn "$FLEET_HOME/bin/fleet.sh" lane "$dst") || { event "LANE-START: could not start a lane for $nm"; return 0; }
   # On record before the next slot is counted, so one pass never starts past the cap.
   { echo "pid=$pid"; echo "pool=$pool"; echo "repo=$3"; echo "started=$(date +%s)"; } > "$FLEET_HOME/run/$pool--$nm"
   touch "$FLEET_HOME/.last-start"
@@ -1260,7 +1286,7 @@ refill_kick() {  # the dispatcher's look: one refill at a time, in the backgroun
   local pool
   for pool in $POOLS; do
     [ -z "$(refill_why_not "$pool")" ] || continue
-    FLEET_HOME=$FLEET_HOME FLEET_CONF=$FLEET_CONF nohup bash "$FLEET_HOME/bin/fleet.sh" refill "$pool" < /dev/null > /dev/null 2>&1 &
+    FLEET_HOME=$FLEET_HOME FLEET_CONF=$FLEET_CONF proc_spawn "$FLEET_HOME/bin/fleet.sh" refill "$pool" > /dev/null
     return 0
   done
 }
@@ -1339,7 +1365,6 @@ planner_run() {  # pool, prompt file, stage: the planner's exit, 124 after REFIL
     if [ -n "$REFILL_PLANNER" ]; then cd "$CONF_ROOT" && exec bash -c "$REFILL_PLANNER" < "$2"
     else planner_claude "$2" "$3"; fi
   ) > "$LOG_DIR/refill-$1.out" 2>&1 &
-  pid=$!
   while kill -0 "$pid" 2>/dev/null && [ $i -lt "$lim" ]; do sleep 0.2; i=$((i + 1)); done
   if proc_alive "$pid"; then proc_term "$pid"; sleep 1; kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; return 124; fi
   wait "$pid"
@@ -1497,7 +1522,6 @@ provider_read() {  # pool, out file: the usage JSON in the file, else 1 and the 
       claude_usage > "$2" 2> "$2.err" < /dev/null & ;;
     *) echo "unknown provider '$kind' (codexbar, claude or none)"; return 1 ;;
   esac
-  pid=$!
   # One watcher sleeps the limit, then stops the provider; a sleep polled five times a second
   # started a program that often, and on Windows a 1 s limit took over 5 s. When the provider
   # ends first, the sleep is stopped by its own number, kept in a file, and a .done file keeps
@@ -2752,9 +2776,10 @@ case "$cmd" in
   refill) refill "${1:-}" ;;
   _prompt) load_conf; fill_prompt "$(refill_prompt_path)" "$1" "$(int_or "$REFILL_COUNT" 4)" "$FLEET_HOME/refill/$1.stage" ;;
   _sample) sample ;;
-  # one process helper, for the self-test: _proc alive|cmd|comm|ppid|cwd|env|list|tree|kill_tree|term [pid], or load|mem
+  # one process helper, for the self-test: _proc alive|cmd|comm|ppid|cwd|env|list|tree|kill_tree|term [pid], spawn <script> [args], or load|mem
   _proc) case "${1:-}" in
       alive|cmd|comm|ppid|cwd|env|list|tree|kill_tree|term) "proc_$1" "${2:-}" ;;
+      spawn) shift; proc_spawn "$@" ;;
       load|mem) "sys_$1" ;;
       *) echo "fleet: _proc alive|cmd|comm|ppid|cwd|env|list|tree|kill_tree|term <pid>, load, mem" >&2; exit 2 ;;
     esac ;;

@@ -51,3 +51,5 @@ kill -KILL "$pt_c" "$pt_g" 2>/dev/null
 
 check "sys_load: a load average and a CPU count" "pt_run load > '$pt/load' && grep -qE '^load5=[0-9]+(\\.[0-9]+)?\$' '$pt/load' && grep -qE '^cpus=[1-9][0-9]*\$' '$pt/load'"
 check "sys_mem: the free share of memory and its megabytes" "pt_run mem > '$pt/mem' && awk -F= '\$1 == \"mem_free_pct\" && \$2 ~ /^[0-9]+\$/ && \$2 <= 100 { p = 1 } \$1 == \"mem_free_mb\" && \$2 ~ /^[0-9]+\$/ { m = 1 } END { exit !(p && m) }' '$pt/mem'"
+
+check "awake: the Windows holder's command line sets ES_CONTINUOUS|ES_SYSTEM_REQUIRED and waits on the pid" "pt_run awake_cmd 4242 > '$pt/awake' && grep -q 'SetThreadExecutionState(2147483649)' '$pt/awake' && grep -q 'Get-Process -Id 4242' '$pt/awake'"

@@ -33,7 +33,6 @@
 .ai-backbone/templates/audit-lenses.md
 .ai-backbone/templates/upstream.toml
 .ai-backbone/upstream.py
-.ai-backbone/upstream-rename-test.py
 .ai-backbone/freshness-sweep.sh
 .ai-backbone/vault-sweep.sh
 .ai-backbone/budget.py
@@ -95,6 +94,7 @@ src/README.md
 [backbone]
 .ai-backbone/self-test.sh
 .ai-backbone/forks-test.sh
+.ai-backbone/upstream-rename-test.py
 .ai-backbone/inbox-test.sh
 .ai-backbone/groups-test.sh
 .ai-backbone/public-profile-test.sh

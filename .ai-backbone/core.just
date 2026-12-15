@@ -469,7 +469,6 @@ doctor:
       check git      "winget install --id Git.Git -e"                               || missing=1
       check gh       "winget install --id GitHub.cli -e"                            || missing=1
       check uv       "winget install --id astral-sh.uv -e"                          || missing=1
-      check just     "winget install --id Casey.Just -e"                            || missing=1
       # Python 3.11 (tomllib) is found the way upstream.py finds it: `_py` asks uv,
       # python3, python, py. The Microsoft Store's python3 stub does not count.
       pyx=$(just _py 2>/dev/null || true)
@@ -477,12 +476,6 @@ doctor:
         printf "  ok    %-10s %s\n" "python" "$("$pyx" --version 2>&1 </dev/null | head -1)"
       else
         echo "  warn  python 3.11 or newer not found (the Store's python3 stub does not count) -> winget install --id Python.Python.3.11 -e   or   uv python install 3.12"
-      fi
-      # The scheduled-task recipes use schtasks, which Windows ships in System32.
-      if command -v schtasks >/dev/null 2>&1 || command -v schtasks.exe >/dev/null 2>&1; then
-        echo "  ok    schtasks"
-      else
-        echo "  warn  schtasks not found: the scheduled-task recipes need it. It ships with Windows; add C:\\Windows\\System32 to PATH"
       fi
     else
       check git      "xcode-select --install   (macOS)  |  apt install git"         || missing=1

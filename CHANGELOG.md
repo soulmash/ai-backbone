@@ -13,7 +13,7 @@ made one commit again.
 
 ## [Unreleased]
 
-**`just doctor` checks the rest of the Windows prerequisites (issue #22).** On Git Bash it now also lists `just`, Python 3.11 or newer (found the way `upstream.py` finds it, so the Microsoft Store's `python3` stub does not count) and `schtasks`, each with its install line when missing (`winget install --id Casey.Just -e`, `winget install --id Python.Python.3.11 -e`). Python and `schtasks` are warnings, not misses, since only some recipes need them.
+**`just doctor` on Git Bash says whether Python 3.11 or newer is there (issue #22).** It finds Python the way `upstream.py` does, so the Microsoft Store's `python3` stub does not count, and when none is found it warns with `winget install --id Python.Python.3.11 -e` or `uv python install 3.12`.
 
 **`just self-test` no longer changes the checkout it runs from.** The budget section works in the project the project section builds and relied on the shell still standing there; a lane that ran the budget alone ran it in the repository under test, where its skill-rename checks deleted `.agents/skills/audit/SKILL.md` and `.claude/skills/audit/SKILL.md` and rewrote `.claude/settings.json`. `budget` is now a lane that carries the project section, the budget section stops with a message instead of working in the wrong folder, and a last check compares the tree with how it started (so a developer's own unsaved work is not blamed).
 

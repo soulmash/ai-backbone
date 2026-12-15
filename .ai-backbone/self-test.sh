@@ -388,13 +388,17 @@ wslbin="$tmp/wslbin"; mkdir -p "$wslbin" "$tmp/wslwork"
 printf '#!/bin/sh\necho MINGW64_NT-10.0.26300\n' > "$wslbin/uname"; chmod +x "$wslbin/uname"
 wsl_refused() {
   local r out rc
-  for r in delegate delegate-accept delegate-drop fleet-install fleet-uninstall fleet-watch secrets-to-keystore secrets-to-brain vault-sweep vault-sweep-install vault-sweep-remove; do
+  for r in delegate delegate-accept delegate-drop secrets-to-keystore secrets-to-brain vault-sweep vault-sweep-install vault-sweep-remove; do
     out=$(cd "$tmp/wslwork" && PATH="$wslbin:$PATH" just -f "$root/Justfile" -d "$tmp/wslwork" "$r" 2>&1); rc=$?
     [ "$rc" -eq 2 ] && grep -q "just $r needs WSL2 on Windows" <<<"$out" || { echo "$r: rc=$rc $out"; return 1; }
   done
   [ -z "$(ls -A "$tmp/wslwork")" ]
 }
 check "on Windows a recipe outside the daily set says it needs WSL2, exits 2 and changes nothing" "wsl_refused"
+# Spec 061 task 4: the timers are Task Scheduler tasks there, so these two have no guard
+# (fleet-test.sh runs them against a stand-in schtasks).
+check "fleet-install, fleet-uninstall and fleet-watch carry no WSL2 guard" \
+  "grep -q '^fleet-install:\$' <(just -f '$root/Justfile' --show fleet-install) && grep -q '^fleet-uninstall:\$' <(just -f '$root/Justfile' --show fleet-uninstall) && grep -q '^fleet-watch mode=\"\":\$' <(just -f '$root/Justfile' --show fleet-watch)"
 mkdir -p "$tmp/linbin"; printf '#!/bin/sh
 echo Linux
 ' > "$tmp/linbin/uname"; chmod +x "$tmp/linbin/uname"

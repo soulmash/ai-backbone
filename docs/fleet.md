@@ -475,6 +475,12 @@ date, the time and the job), so a task title that holds the word STOP is not a
 stop. It never reads a process list, so it cannot match its own command line
 (backlog note n-8e0eb9).
 
+`just fleet-watch tick` is one look for a scheduled task (Windows Task Scheduler, spec 061): it writes
+`watch.heartbeat` in the fleet home (the time and the pid), prints the first waking line since the
+last tick (the first tick starts at the log's end), keeps its place in `.watch.offset` and exits 0
+without waiting. It runs on Linux and macOS too, from a timer of your own; `fleet-install` does not
+schedule it.
+
 ## The panel
 
 `just panel` is the screen the maintainer

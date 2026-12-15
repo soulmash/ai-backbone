@@ -38,3 +38,14 @@ check "fleet status then shows it done, nothing running" "says 'alpha--win ACCEP
 # say it needs WSL2 even where uname names Git Bash.
 fw_just() { env FLEET_HOME="$fw/home" FLEET_CONF="$fw/fleet.conf" FL="$fw" just -f "$root/Justfile" fleet "$@"; }
 check "just fleet status runs, the recipe no longer needs WSL2" "says '^Running: 0' fw_just status && ! fw_just status 2>&1 | grep -q 'needs WSL2'"
+# Spec 061 task 14: `just fleet-watch tick`, what a scheduled task runs. It leaves _requires-wsl,
+# writes the heartbeat file, prints a waking line once and exits 0 without waiting.
+fw_tick() { env FLEET_HOME="$fw/home" FLEET_CONF="$fw/fleet.conf" just -f "$root/Justfile" fleet-watch tick; }
+fw_tick_run() {
+  fw_tick > "$fw/tick.1" 2>&1 || return 1; [ -s "$fw/home/watch.heartbeat" ] || return 1
+  printf '2030-01-01 00:00 alpha--tick STOP: gate red\n' >> "$fw/logs/fleet.log"
+  fw_tick > "$fw/tick.2" 2>&1 || return 1
+  fw_tick > "$fw/tick.3" 2>&1 || return 1
+  ! grep -q 'needs WSL2' "$fw/tick.1" && grep -q ' alpha--tick STOP: gate red' "$fw/tick.2" && [ ! -s "$fw/tick.3" ]
+}
+check "just fleet-watch tick writes watch.heartbeat, prints a STOP line once and exits 0" "fw_tick_run"

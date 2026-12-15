@@ -219,6 +219,7 @@ lane_wants() {
     shell) [ "$id" = shell ]; return ;;
     suite) [ "$id" = suite ]; return ;;
     notes) [ "$id" = notes ]; return ;;
+    gate) [ "$id" = gate ]; return ;;
     local) [ "$id" = local ]; return ;;
     doctorwin) [ "$id" = doctorwin ]; return ;;
     setup) [ "$id" = setup ]; return ;;
@@ -1531,10 +1532,6 @@ hub="$tmp/level"; mkdir -p "$hub/seed/docs" "$hub/seed/.ai-backbone"
 # runs them, and a clone without them sends nothing (spec 023).
 hookok() { printf '#!/bin/sh\nexit 0\n' > "$hub/bb/.git/hooks/pre-commit"; chmod +x "$hub/bb/.git/hooks/pre-commit"; }
 hookok
-# Git Bash rewrites `origin/main:.ai-backbone/gate.sh` into `origin\main;.ai-backbone\gate.sh`
-# before git.exe sees it (measured on Git for Windows 2.56, issue #17). Every
-# rev:path, refspec and push target here carries MSYS_NO_PATHCONV=1, inert elsewhere.
-check "git calls with a rev:path or refspec argument turn Git Bash path conversion off (issue 17)" "grep -hE 'git (-C [^ ]+ )?(fetch -q origin [+]refs|show (origin/|HEAD:[.]|.[$]sha:)|push -q origin (HEAD:|.[$]sha:))' '$root/.ai-backbone/core.just' '$root/.ai-backbone/gate.sh' '$root/Justfile' > '$tmp/pathconv17'; ! grep -qv MSYS_NO_PATHCONV '$tmp/pathconv17'"
 # The scheduled agent works on cloud and the gate carries cloud to main, forward
 # only: `moved` does both. `onmain` is a push to main alone, what a note was
 # until 3.30.0.

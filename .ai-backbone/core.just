@@ -1533,8 +1533,8 @@ _session-start-body:
       # Each branch on its own: an older GitHub with no cloud still moves main
       # (spec 017). Both missing is the only "could not fetch".
       fetched=0
-      if MSYS_NO_PATHCONV=1 git fetch -q origin +refs/heads/main:refs/remotes/origin/main 2>/dev/null; then fetched=1; fi
-      if MSYS_NO_PATHCONV=1 git fetch -q origin +refs/heads/cloud:refs/remotes/origin/cloud 2>/dev/null; then fetched=1; fi
+      if git fetch -q origin +refs/heads/main:refs/remotes/origin/main 2>/dev/null; then fetched=1; fi
+      if git fetch -q origin +refs/heads/cloud:refs/remotes/origin/cloud 2>/dev/null; then fetched=1; fi
       if [ "$fetched" -eq 1 ]; then
         for b in main cloud; do
           git rev-parse -q --verify "refs/heads/$b" >/dev/null 2>&1 || continue
@@ -1782,7 +1782,7 @@ _session-start-body:
       # what came of a built line.
       if [ -f brain/notes-to-backbone.md ]; then
         gd=$(git -C "$src" rev-parse --git-dir 2>/dev/null); case "$gd" in /*|[A-Za-z]:*) ;; *) gd="$src/$gd" ;; esac
-        way=$(MSYS_NO_PATHCONV=1 git -C "$src" show origin/cloud:docs/backlog.md 2>/dev/null; cat "$gd/ai-backbone-notes-outbox" "$gd"/ai-backbone-notes-outbox.sending.* 2>/dev/null)
+        way=$(git -C "$src" show origin/cloud:docs/backlog.md 2>/dev/null; cat "$gd/ai-backbone-notes-outbox" "$gd"/ai-backbone-notes-outbox.sending.* 2>/dev/null)
         aside=$(cat "$gd/ai-backbone-notes-refused" 2>/dev/null)
         open=""; onway=0; setaside=0; gone=0
         while IFS= read -r id; do
@@ -7664,7 +7664,7 @@ template-update to="":
     st=""; [ "${1:-}" = newest ] || st=$(just _stable "$src")
     newest=$(ver "$src/.ai-backbone/core.just")
     if [ -n "$st" ] && [ "${st%% *}" != "$newest" ]; then
-      now=$(MSYS_NO_PATHCONV=1 git show HEAD:.ai-backbone/core.just 2>/dev/null | sed -n '1s/.*version \([0-9][0-9.]*\).*/\1/p' || true)
+      now=$(git show HEAD:.ai-backbone/core.just 2>/dev/null | sed -n '1s/.*version \([0-9][0-9.]*\).*/\1/p' || true)
       [ -n "$now" ] || now=$(ver .ai-backbone/core.just || true)
       if just _newer "$now" "${st%% *}"; then
         echo "Already past ${st%% *}, the version marked stable: nothing copied. The newest ($newest): just template-update newest"; exit 0
@@ -7692,7 +7692,7 @@ template-update to="":
     # first, and the file only where git has no answer: no repository, no save
     # yet, a project adopted a minute ago. Captured and then read, because
     # `git show | grep -m1` is the SIGPIPE under pipefail the span below died of.
-    saved=$(MSYS_NO_PATHCONV=1 git show HEAD:.ai-backbone/core.just 2>/dev/null || true)
+    saved=$(git show HEAD:.ai-backbone/core.just 2>/dev/null || true)
     mine=$(grep -m1 -oE 'version [0-9]+\.[0-9]+(\.[0-9]+)?' <<<"$saved" | awk '{print $2}' || true)
     [ -n "$mine" ] || mine=$(ver .ai-backbone/core.just || true)
     # AGENTS.md is a seed: copied once, then the project's own, so a rule the
@@ -10676,7 +10676,7 @@ _notes-send src:
         fi
       fi
       [ -d "$lock" ] && touch "$lock" 2>/dev/null
-      if MSYS_NO_PATHCONV=1 git -C "$wt" push -q origin HEAD:refs/heads/cloud >/dev/null 2>&1; then
+      if git -C "$wt" push -q origin HEAD:refs/heads/cloud >/dev/null 2>&1; then
         rm -f "$sending"
         aside=""; [ "$bad" -gt 0 ] && aside=" $bad refused by the checks and set aside in $refused (their words: $refused.log), never to GitHub."
         echo "sent    $sent note(s) to GitHub, on cloud: the gate carries them to main with its next green run, and the backbone here takes them at a later session.$aside"

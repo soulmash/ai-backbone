@@ -42,7 +42,7 @@ stable version:
       echo "Not marked: this backbone is kept local ([backbone] publish = false in .ai-backbone/project.toml), so GitHub has no main to mark a version on."
       exit 1
     fi
-    MSYS_NO_PATHCONV=1 git fetch -q origin +refs/heads/main:refs/remotes/origin/main --tags 2>/dev/null || { echo "GitHub could not be reached; nothing marked."; exit 1; }
+    git fetch -q origin +refs/heads/main:refs/remotes/origin/main --tags 2>/dev/null || { echo "GitHub could not be reached; nothing marked."; exit 1; }
     c=$(git rev-parse -q --verify "refs/tags/v$v^{commit}" 2>/dev/null) || { echo "No tag v$v: only a version that reached main is marked."; exit 1; }
     git merge-base --is-ancestor "$c" origin/main || { echo "v$v is not on main; nothing marked."; exit 1; }
     printf '%s %s\n' "$v" "$c" > STABLE
@@ -66,7 +66,7 @@ carry commit="":
       echo "Nothing carried: this backbone is kept local ([backbone] publish = false in .ai-backbone/project.toml). Nothing was pushed or fetched."
       exit 1
     fi
-    if ! MSYS_NO_PATHCONV=1 git fetch -q origin +refs/heads/main:refs/remotes/origin/main +refs/heads/cloud:refs/remotes/origin/cloud 2>/dev/null; then
+    if ! git fetch -q origin +refs/heads/main:refs/remotes/origin/main +refs/heads/cloud:refs/remotes/origin/cloud 2>/dev/null; then
       echo "GitHub could not be reached; nothing was looked at."; exit 1
     fi
     if [ -n "${1:-}" ]; then
@@ -148,7 +148,7 @@ radar-save:
     # 017): cloud carries the week's unpromoted work, main the notes and specs
     # that arrived since, and a base of one branch alone called the other's
     # files strays and refused every Sunday. Neither branch known: HEAD alone.
-    MSYS_NO_PATHCONV=1 git fetch -q origin +refs/heads/main:refs/remotes/origin/main +refs/heads/cloud:refs/remotes/origin/cloud 2>/dev/null || true
+    git fetch -q origin +refs/heads/main:refs/remotes/origin/main +refs/heads/cloud:refs/remotes/origin/cloud 2>/dev/null || true
     nots=""; for r in origin/cloud origin/main; do git rev-parse -q --verify "$r" >/dev/null 2>&1 && nots="$nots ^$r"; done
     [ -n "$nots" ] || nots="^HEAD"
     # shellcheck disable=SC2086

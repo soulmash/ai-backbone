@@ -44,7 +44,7 @@ own() {
 # so a commit whose run was cancelled cannot slip under a docs-only push.
 look() {
   local at="${1:-HEAD}" changed f
-  if ! MSYS_NO_PATHCONV=1 git fetch -q origin +refs/heads/main:refs/remotes/origin/main 2>/dev/null; then
+  if ! git fetch -q origin +refs/heads/main:refs/remotes/origin/main 2>/dev/null; then
     echo "main could not be fetched, so the suite runs" >&2; echo suite; return 0
   fi
   if ! changed=$(git diff --name-only origin/main "$at" 2>/dev/null); then
@@ -157,7 +157,7 @@ carry() {
   # here too when given: self-test has no workflow.
   if [ -n "${GATE_GIT_NAME:-}" ]; then git config user.name "$GATE_GIT_NAME"; fi
   if [ -n "${GATE_GIT_EMAIL:-}" ]; then git config user.email "$GATE_GIT_EMAIL"; fi
-  if ! MSYS_NO_PATHCONV=1 git fetch -q origin +refs/heads/main:refs/remotes/origin/main +refs/heads/cloud:refs/remotes/origin/cloud 2>/dev/null; then
+  if ! git fetch -q origin +refs/heads/main:refs/remotes/origin/main +refs/heads/cloud:refs/remotes/origin/cloud 2>/dev/null; then
     echo "gate: GitHub could not be fetched; nothing was judged"; return 1
   fi
   # By name: cloud may have moved past it, and a commit cloud no longer reaches
@@ -216,13 +216,13 @@ carry() {
 append_gate() {
   local line="$1" msg="$2" try
   for try in 1 2 3; do
-    MSYS_NO_PATHCONV=1 git fetch -q origin +refs/heads/cloud:refs/remotes/origin/cloud 2>/dev/null || break
+    git fetch -q origin +refs/heads/cloud:refs/remotes/origin/cloud 2>/dev/null || break
     git checkout -q --detach origin/cloud 2>/dev/null || break
     mkdir -p docs
     [ ! -s docs/routine-log.md ] || [ -z "$(tail -c1 docs/routine-log.md)" ] || echo >> docs/routine-log.md
     printf '%s\n' "$line" >> docs/routine-log.md
     if git add docs/routine-log.md && git commit -q -m "$msg" >/dev/null 2>&1 \
-       && MSYS_NO_PATHCONV=1 git push -q origin HEAD:cloud 2>/dev/null; then
+       && git push -q origin HEAD:cloud 2>/dev/null; then
       return 0
     fi
     git reset -q --hard origin/cloud 2>/dev/null || true
@@ -246,7 +246,7 @@ run_of() {
 attend() {
   local at="${1:-}" sha short run st concl rails v refs tagged="" stood=""
   [ -n "$at" ] || { echo "carry: which commit? The gate's line names it (just carry lists what waits)."; return 2; }
-  if ! MSYS_NO_PATHCONV=1 git fetch -q origin +refs/heads/main:refs/remotes/origin/main +refs/heads/cloud:refs/remotes/origin/cloud 2>/dev/null; then
+  if ! git fetch -q origin +refs/heads/main:refs/remotes/origin/main +refs/heads/cloud:refs/remotes/origin/cloud 2>/dev/null; then
     echo "carry: GitHub could not be fetched; nothing was carried."; return 1
   fi
   if ! sha=$(git rev-parse -q --verify "$at^{commit}" 2>/dev/null); then
@@ -276,7 +276,7 @@ attend() {
   rails=$(git diff --name-only origin/main "$sha" -- .github/workflows .ai-backbone/gate.sh 2>/dev/null | tr '\n' ' ' | sed 's/ $//')
   [ -z "$rails" ] || rails="; it changed the gate's own files: $rails"
   refs="$sha:refs/heads/main"
-  v=$(MSYS_NO_PATHCONV=1 git show "$sha:.ai-backbone/core.just" 2>/dev/null | head -1 | grep -oE 'version [0-9]+\.[0-9]+\.[0-9]+' | awk '{print $2}')
+  v=$(git show "$sha:.ai-backbone/core.just" 2>/dev/null | head -1 | grep -oE 'version [0-9]+\.[0-9]+\.[0-9]+' | awk '{print $2}')
   if [ -n "$v" ]; then
     if [ -n "$(git ls-remote --tags origin "refs/tags/v$v" 2>/dev/null)" ]; then
       stood="v$v"
@@ -286,7 +286,7 @@ attend() {
   fi
   # shellcheck disable=SC2086
   if git push -q --atomic origin $refs 2>/dev/null \
-     || { [ -n "$tagged" ] && MSYS_NO_PATHCONV=1 git push -q origin "$sha:refs/heads/main" 2>/dev/null && tagged=""; }; then
+     || { [ -n "$tagged" ] && git push -q origin "$sha:refs/heads/main" 2>/dev/null && tagged=""; }; then
     echo "carry: carried $short to main${tagged:+ and tagged $tagged}${stood:+; $stood was tagged before}$rails"
     return 0
   fi

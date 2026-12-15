@@ -116,6 +116,25 @@ case "$1" in
 esac
 EOF
 printf '#!/bin/sh\necho "$*" >> "$FL/systemctl.log"\n' > "$fl/devbin/systemctl"
+# The stand-in for Windows' schtasks: a task is a file in $FL/schtasks.d holding its XML,
+# read back from the UTF-16 file /Create was given, as the real one reads it.
+cat > "$fl/devbin/schtasks" <<'EOF'
+#!/bin/sh
+echo "$*" >> "$FL/schtasks.log"; d="$FL/schtasks.d"; mkdir -p "$d"
+op=$1; shift; tn=""; x=""; q=""
+while [ $# -gt 0 ]; do
+  case "$1" in /TN) tn=$2; shift ;; /XML) if [ "$op" = /Create ]; then x=$2; shift; else q=1; fi ;; esac
+  shift
+done
+case "$op" in
+  /Create) command -v cygpath > /dev/null 2>&1 && x=$(cygpath -u "$x")
+    iconv -f UTF-16 -t UTF-8 "$x" > "$d/$tn" ;;
+  /Query) if [ -n "$tn" ]; then [ -f "$d/$tn" ] || exit 1; [ -z "$q" ] || cat "$d/$tn"
+    else for f in "$d"/*; do [ -f "$f" ] && printf '"\\%s","N/A","Ready"\n' "${f##*/}"; done; fi ;;
+  /Delete) [ -f "$d/$tn" ] && rm -f "$d/$tn" ;;
+esac
+EOF
+chmod +x "$fl/devbin/schtasks"
 # The stand-in for CodexBar: `codexbar usage --provider <id> --json` prints the sample file of that id.
 cat > "$fl/devbin/codexbar" <<'EOF'
 #!/bin/sh
@@ -999,7 +1018,39 @@ check "fleet-uninstall disables the three timers and removes the six files insta
   "grep -qx -- '--user disable --now ai-backbone-fleet-dispatch.timer' '$fl/systemctl.log' && grep -qx -- '--user disable --now ai-backbone-fleet-govern.timer' '$fl/systemctl.log' && grep -qx -- '--user disable --now ai-backbone-fleet-monitor.timer' '$fl/systemctl.log' && [ \"\$(fl_files '$fl_lh')\" = ./.config/systemd/user/other.service ] && [ \"\$(grep -c '^removed' '$fl/uninst-linux.out')\" = 6 ]"
 check "and uninstalling again says nothing is installed" "says 'nothing to remove' fli '$fl_lh' Linux uninstall"
 check "a system with neither scheduler is refused with a line saying why" "! fli '$fl_lh' Plan9 install > /dev/null 2>&1 && says 'Plan9 has no scheduler the fleet knows' fli '$fl_lh' Plan9 install"
-check "Git Bash on Windows is told it needs WSL2, with exit 2 and nothing written" "! fli '$fl_lh' MINGW64_NT-10.0 install > /dev/null 2>&1 && says 'fleet-install: needs WSL2 on Windows' fli '$fl_lh' MINGW64_NT-10.0 install && [ \"\$(fli '$fl_lh' MINGW64_NT-10.0 install >/dev/null 2>&1; echo \$?)\" = 2 ]"
+
+# Windows (spec 061): one Task Scheduler task per timer, through the stand-in schtasks. A task
+# of somebody else's, even one named like the fleet's, has no mark and survives uninstall.
+fl_wh="$fl/home-win"; fl_sd="$fl/schtasks.d"; fl_wt="$fl_ih/timers"
+mkdir -p "$fl_wh" "$fl_sd"
+printf '<Task><RegistrationInfo><Description>not ours</Description></RegistrationInfo></Task>\n' > "$fl_sd/ai-backbone-fleet-foreign"
+printf '<Task><RegistrationInfo><Description>somebody else</Description></RegistrationInfo></Task>\n' > "$fl_sd/other-task"
+fl_win() { fli "$fl_wh" MINGW64_NT-10.0 "$@"; }
+fl_tasks() { (cd "$fl_sd" && ls | sort | tr '\n' ' '); }
+fl_win install > "$fl/inst-win.out" 2>&1
+check "fleet-install on Git Bash registers the dispatcher's, the governor's and the monitor's tasks with schtasks, and prints them" \
+  "[ \"\$(fl_tasks)\" = 'ai-backbone-fleet-dispatch ai-backbone-fleet-foreign ai-backbone-fleet-govern ai-backbone-fleet-monitor other-task ' ] && grep -qF 'scheduled task ai-backbone-fleet-dispatch from $fl_wt/ai-backbone-fleet-dispatch.xml (new), running $fl_wt/dispatch.sh (new)' '$fl/inst-win.out' && grep -qF 'scheduled task ai-backbone-fleet-govern' '$fl/inst-win.out' && grep -qF 'scheduled task ai-backbone-fleet-monitor' '$fl/inst-win.out' && grep -qF '$fl/logs/fleet.log' '$fl/inst-win.out' && [ -z \"\$(ls -A '$fl_wh')\" ]"
+check "schtasks got the task in UTF-16, the mark in its Description, every minute for the dispatcher and every 5 for the governor" \
+  "head -n 1 '$fl_sd/ai-backbone-fleet-dispatch' | grep -qF '<?xml version=\"1.0\" encoding=\"UTF-16\"?>' && grep -qF '<Description>written by ai-backbone fleet-install' '$fl_sd/ai-backbone-fleet-dispatch' && grep -qF '<Interval>PT1M</Interval>' '$fl_sd/ai-backbone-fleet-dispatch' && grep -qF '<Interval>PT5M</Interval>' '$fl_sd/ai-backbone-fleet-govern' && grep -qF '<Interval>PT1M</Interval>' '$fl_sd/ai-backbone-fleet-monitor'"
+check "the task starts on battery, is not stopped on battery, has an execution time limit and stores no password" \
+  "grep -qF '<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>' '$fl_sd/ai-backbone-fleet-dispatch' && grep -qF '<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>' '$fl_sd/ai-backbone-fleet-dispatch' && grep -qF '<ExecutionTimeLimit>PT1H</ExecutionTimeLimit>' '$fl_sd/ai-backbone-fleet-dispatch' && grep -qF '<LogonType>InteractiveToken</LogonType>' '$fl_sd/ai-backbone-fleet-dispatch' && grep -qF '<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>' '$fl_sd/ai-backbone-fleet-dispatch'"
+check "the task starts mintty hidden on its runner script, the path escaped for XML" \
+  "grep -qF 'mintty.exe</Command><Arguments>-w hide -e /bin/bash \"$fl/state &amp; co/timers/dispatch.sh\"</Arguments>' '$fl_sd/ai-backbone-fleet-dispatch'"
+check "the runner sets the installer's environment and runs the installed copy's dispatch into the timer log" \
+  "bash -n '$fl_wt/dispatch.sh' && grep -qF 'written by ai-backbone fleet-install' '$fl_wt/dispatch.sh' && grep -qx 'export FLEET_CONF=.*fleet.conf' '$fl_wt/dispatch.sh' && grep -q '^export PATH=' '$fl_wt/dispatch.sh' && grep -q '^exec /bin/bash .*fleet.sh dispatch >> .*timer-dispatch.log 2>&1\$' '$fl_wt/dispatch.sh' && grep -q '^exec /bin/bash .*fleet.sh govern ' '$fl_wt/govern.sh' && cmp -s '$fl_ih/bin/fleet.sh' '$fleet_sh'"
+fl_win install > "$fl/inst-win2.out" 2>&1
+check "installing again changes nothing and registers nothing twice" \
+  "grep -qF 'ai-backbone-fleet-dispatch.xml (unchanged), running $fl_wt/dispatch.sh (unchanged)' '$fl/inst-win2.out' && [ \"\$(grep -c '^/Create' '$fl/schtasks.log')\" = 3 ]"
+check "install's record lists the three tasks with their files" \
+  "[ \"\$(grep -c '^schtasks:ai-backbone-fleet-' '$fl_ih/timers.installed')\" = 3 ] && grep -qxF '$fl_wt/dispatch.sh' '$fl_ih/timers.installed'"
+fl_win uninstall > "$fl/uninst-win.out" 2>&1
+check "fleet-uninstall deletes the three marked tasks and their files, and leaves the unmarked ones, the fleet-named one too" \
+  "[ \"\$(fl_tasks)\" = 'ai-backbone-fleet-foreign other-task ' ] && grep -qxF 'removed scheduled task ai-backbone-fleet-dispatch' '$fl/uninst-win.out' && grep -qxF 'removed scheduled task ai-backbone-fleet-govern' '$fl/uninst-win.out' && grep -qxF 'removed scheduled task ai-backbone-fleet-monitor' '$fl/uninst-win.out' && [ -z \"\$(ls -A '$fl_wt')\" ] && [ ! -e '$fl_ih/timers.installed' ] && ! grep -q 'Delete /TN ai-backbone-fleet-foreign' '$fl/schtasks.log'"
+fl_win install > /dev/null 2>&1; rm -f "$fl_ih/timers.installed"
+fl_win uninstall > "$fl/uninst-win2.out" 2>&1
+check "with its record lost, uninstall finds the marked tasks by the scheduler's own list" \
+  "[ \"\$(fl_tasks)\" = 'ai-backbone-fleet-foreign other-task ' ] && [ \"\$(grep -c '^removed scheduled task' '$fl/uninst-win2.out')\" = 3 ]"
+check "and uninstalling again says nothing is installed" "says 'nothing to remove' fl_win uninstall"
 
 # A timer runs the installed copy; after a backbone update its pass installs the project's.
 mkdir -p "$fl/upd/bin"; printf '# an older copy\n' | cat "$fleet_sh" - > "$fl/upd/bin/fleet.sh"

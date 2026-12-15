@@ -5008,24 +5008,26 @@ fleet *args: (_requires-wsl "fleet")
 # The fleet's timers (spec 050): the dispatcher and the system monitor every
 # minute and the quota governor every five, for this user, as launchd agents in
 # ~/Library/LaunchAgents on macOS or systemd user services and timers in
-# ~/.config/systemd/user on Linux. Running it again rewrites only
+# ~/.config/systemd/user on Linux, or Task Scheduler tasks
+# ai-backbone-fleet-<name> on Windows (spec 061). Running it again rewrites only
 # what changed. It prints each file it wrote and where the logs go; the list
 # of files is kept in the fleet's state, for fleet-uninstall.
-# The fleet's timers: dispatcher and monitor every minute, quota governor every 5 (launchd or systemd) · just fleet-install
+# The fleet's timers: dispatcher and monitor every minute, quota governor every 5 (launchd, systemd or schtasks) · just fleet-install
 [group('session')]
 [no-exit-message]
-fleet-install: (_requires-wsl "fleet-install")
+fleet-install:
     #!/usr/bin/env bash
     set -uo pipefail
     export FLEET_CONF="${FLEET_CONF:-$PWD/.ai-backbone/fleet.conf}"
     exec bash .ai-backbone/fleet.sh install
 
 # Removes exactly what fleet-install wrote, and unloads it; running lanes end
-# on their own. Running it again with nothing installed says so.
+# on their own. Running it again with nothing installed says so. On Windows
+# it deletes only scheduled tasks whose own XML carries the backbone's mark.
 # Removes the fleet's timers, exactly what fleet-install wrote · just fleet-uninstall
 [group('session')]
 [no-exit-message]
-fleet-uninstall: (_requires-wsl "fleet-uninstall")
+fleet-uninstall:
     #!/usr/bin/env bash
     set -uo pipefail
     exec bash .ai-backbone/fleet.sh uninstall

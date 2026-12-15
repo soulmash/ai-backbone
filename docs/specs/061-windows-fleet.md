@@ -137,7 +137,7 @@ One PR each, smallest valuable first. Task 5 waits for the answer above.
       058 in the same PR.
 - [ ] 6. `delegate-accept` and `delegate-drop` on Windows (long paths, open
       files).
-- [ ] 7. `fleet` dispatch and monitor in Git Bash.
+- [x] 7. `fleet` dispatch and monitor in Git Bash.
 - [ ] 8. Keystore Windows backend.
 - [ ] 9. Self-test assertions made system-aware; the `windows-latest` lane
       (added in task 1) turns blocking after ten greens.

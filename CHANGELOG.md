@@ -12,6 +12,8 @@ are kept as the record. At 26.12.0, the first public version, the history was
 made one commit again.
 
 ## [Unreleased]
+**`just fleet` runs in Git Bash (spec 061, task 7).** The `fleet` recipe (status, dispatch, monitor, govern, regate, wait) no longer stops at the WSL2 guard: `fleet.sh` already ran there once the process helpers and the detached lane start were in. A new lane, `just self-test-lane fleetwin`, checks `fleet status`, one dispatch of a stand-in worker (gated and merged) and the recipe itself, on Linux, macOS and Windows. `fleet-install`, `fleet-uninstall` and `fleet-watch` stay on the guard until their own tasks.
+
 
 **A lane started on Windows survives its terminal (spec 061, task 2).** Lanes and refill planners were started with `nohup bash ... &`, which dies with the Git Bash window on Windows. A new helper, `proc_spawn`, keeps that on Linux and macOS and on Git Bash starts a hidden bash with PowerShell's `Start-Process`, which is not a child of the console window, then maps its Windows pid back to the MSYS pid that the run record, `fleet status` and `proc_term` use. A start that fails is logged as `LANE-START` instead of leaving a record with an empty pid. `FLEET_SPAWN_DRY=1 fleet.sh _proc spawn <script> [args]` prints the PowerShell command, which the `proc` self-test lane checks; the lane's `proc_list` check no longer fails when a process ends while `/proc` is read.
 

@@ -39,7 +39,7 @@
 #     under a bash that is reading it;
 #   - a lane takes its own free port for each port variable its project declares, and so
 #     does a regate: never another live lane's, never one something listens on;
-#   - a running lane holds the machine awake (caffeinate on macOS, systemd-inhibit on Linux);
+#   - a running lane holds the machine awake (caffeinate on macOS, systemd-inhibit on Linux, SetThreadExecutionState through PowerShell on Windows);
 #   - the quota governor only holds new starts back: it never stops a running job;
 #   - a hot machine (the system monitor) only holds new starts back, too;
 #   - a start reserves the disk the running lanes' builds will still write (DISK-RESERVE),
@@ -2219,8 +2219,21 @@ fleet_uninstall() {
 # 2026-11-26: on AC power a Mac slept after one idle minute and a night's lanes froze for
 # eight hours, because only the managing session's own turn held an assertion. The holder
 # watches the lane's PID, so it ends with the lane, a killed one too.
+# Windows: SetThreadExecutionState holds the machine awake only while the thread that set it
+# lives, so a PowerShell waits on the lane's Windows pid (winpid, not the MSYS one) and ends with it.
+awake_ps_command() {  # winpid: the PowerShell script text that holds the machine awake until it ends
+  printf '%s' "Add-Type -Namespace Fleet -Name Awake -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint f);'; [void][Fleet.Awake]::SetThreadExecutionState(2147483649); while (Get-Process -Id $1 -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 5 }"
+}
 hold_awake() {
-  local me=$$
+  local me=$$ w
+  if gitbash; then
+    command -v powershell.exe > /dev/null 2>&1 || { say "AWAKE: no powershell; the machine may sleep under this lane"; return 0; }
+    w=$(cat "/proc/$me/winpid" 2>/dev/null)
+    [ -n "$w" ] || { say "AWAKE: no Windows pid for this lane; the machine may sleep under this lane"; return 0; }
+    powershell.exe -NoProfile -NonInteractive -Command "$(awake_ps_command "$w")" < /dev/null > /dev/null 2>&1 &
+    AWAKE=$!
+    return 0
+  fi
   case "$(os)" in
     Darwin) command -v caffeinate > /dev/null 2>&1 || { say "AWAKE: no caffeinate; the machine may sleep under this lane"; return 0; }
       caffeinate -s -w "$me" < /dev/null > /dev/null 2>&1 & ;;
@@ -2756,6 +2769,7 @@ case "$cmd" in
   _proc) case "${1:-}" in
       alive|cmd|comm|ppid|cwd|env|list|tree|kill_tree|term) "proc_$1" "${2:-}" ;;
       load|mem) "sys_$1" ;;
+      awake_cmd) awake_ps_command "${2:-0}" ;;
       *) echo "fleet: _proc alive|cmd|comm|ppid|cwd|env|list|tree|kill_tree|term <pid>, load, mem" >&2; exit 2 ;;
     esac ;;
   _wake) wake_line "$1" ;;

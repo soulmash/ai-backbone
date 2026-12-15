@@ -4553,7 +4553,7 @@ delegate-status:
 [group('session')]
 [no-exit-message]
 [positional-arguments]
-delegate-accept branch="": (_requires-wsl "delegate-accept")
+delegate-accept branch="":
     #!/usr/bin/env bash
     set -euo pipefail
     # Spec 048: in a group or forks shell the argument may name the repository
@@ -4952,7 +4952,7 @@ delegate-accept branch="": (_requires-wsl "delegate-accept")
 [group('session')]
 [no-exit-message]
 [positional-arguments]
-delegate-drop branch="": (_requires-wsl "delegate-drop")
+delegate-drop branch="":
     #!/usr/bin/env bash
     set -euo pipefail
     git rev-parse --is-inside-work-tree >/dev/null 2>&1 || { echo "refuses: not a git repository"; exit 1; }
@@ -5008,6 +5008,20 @@ delegate-drop branch="": (_requires-wsl "delegate-drop")
     if [ "$here" = "$branch" ]; then
       git show-ref --verify --quiet "refs/heads/$onto" || { echo "refuses: base branch $onto does not exist"; exit 1; }
       git checkout -q "$onto"
+    fi
+    # A lane's own worktree still has the branch checked out, and git refuses to
+    # delete it from under one. A clean worktree goes first; a dirty or locked one
+    # (on Windows: a file still open in it) stays, and so does the branch.
+    drop_wt=$(git worktree list --porcelain | awk -v want="refs/heads/$branch" '
+      /^worktree / { wt=substr($0, 10) }
+      /^branch / && substr($0, 8) == want { print wt; exit }')
+    if [ -n "$drop_wt" ]; then
+      if [ -n "$(git -C "$drop_wt" status --porcelain 2>/dev/null)" ]; then
+        echo "kept $branch (the worktree $drop_wt is not clean)"; exit 1
+      fi
+      if ! git worktree remove "$drop_wt" >/dev/null 2>&1; then
+        echo "kept $branch (could not remove the worktree $drop_wt; a file in it may be open)"; exit 1
+      fi
     fi
     git branch -D "$branch" >/dev/null
     echo "dropped $branch"
@@ -10753,7 +10767,7 @@ _manifest file section:
     @awk -v s="[$2]" '/^\[/ {on=($0==s); next} on && !/^#/ && NF { n=split($0, a, / -> /); print a[1] "\t" (n>1 ? a[2] : a[1]) }' "$1"
 
 # Native Windows (Git Bash) runs the daily commands; these recipes need WSL2
-# (spec 055; `delegate` left this list in spec 061 and gates itself): the keystore, the
+# (spec 055; `delegate`, `delegate-accept` and `delegate-drop` left this list in spec 061; `delegate` gates itself): the keystore, the
 # fleet's dispatcher and the vault copy are written for Linux and macOS. One
 # line and exit 2, before the recipe has changed a file.
 [no-exit-message]

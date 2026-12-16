@@ -968,12 +968,29 @@ def share_read(key):
     return data
 
 
+def _retry_rename(src, dst, replace=False, tries=6, wait=0.2):
+    """Rename src to dst; on Windows another process (an editor, a virus
+    scanner) may hold either one open and the call fails with WinError 5 or
+    32 (PermissionError). Retry a few times, then say the error. Other
+    systems never see PermissionError here for this reason, so they take the
+    first try, unchanged."""
+    move = os.replace if replace else os.rename
+    for attempt in range(tries):
+        try:
+            move(src, dst)
+            return
+        except PermissionError:
+            if os.name != "nt" or attempt == tries - 1:
+                raise
+            time.sleep(wait * (attempt + 1))
+
+
 def _share_write(key, record):
     path = share_file(key)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    _retry_rename(tmp, path, replace=True)
 
 
 def share_ok(key, releases):
@@ -1442,13 +1459,13 @@ def adv_fetch(db):
         (new / ADV_STAMP).write_text(time.strftime("%Y-%m-%d", time.gmtime(newest)) + "\n")
         old = db.parent / f"{db.name}.old.{os.getpid()}"
         if db.exists():
-            db.rename(old)
+            _retry_rename(db, old)
         try:
-            new.rename(db)
+            _retry_rename(new, db)
         except OSError:
             # Another run put its copy there first; else the old one goes back.
             if not db.exists() and old.exists():
-                old.rename(db)
+                _retry_rename(old, db)
         shutil.rmtree(old, ignore_errors=True)
     finally:
         shutil.rmtree(new, ignore_errors=True)

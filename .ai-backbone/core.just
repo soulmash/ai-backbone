@@ -469,6 +469,14 @@ doctor:
       check git      "winget install --id Git.Git -e"                               || missing=1
       check gh       "winget install --id GitHub.cli -e"                            || missing=1
       check uv       "winget install --id astral-sh.uv -e"                          || missing=1
+      # Python 3.11 (tomllib) is found the way upstream.py finds it: `_py` asks uv,
+      # python3, python, py. The Microsoft Store's python3 stub does not count.
+      pyx=$(just _py 2>/dev/null || true)
+      if [ -n "$pyx" ] && "$pyx" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
+        printf "  ok    %-10s %s\n" "python" "$("$pyx" --version 2>&1 </dev/null | head -1)"
+      else
+        echo "  warn  python 3.11 or newer not found (the Store's python3 stub does not count) -> winget install --id Python.Python.3.11 -e   or   uv python install 3.12"
+      fi
     else
       check git      "xcode-select --install   (macOS)  |  apt install git"         || missing=1
       check gh       "brew install gh          |  see cli.github.com"               || missing=1

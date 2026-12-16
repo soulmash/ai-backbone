@@ -48,7 +48,7 @@ missing just too) is asked for twice before that.
 
 Two tiers, as spec 055 sets them.
 
-**Tier 1, Git Bash (native).** Spec 055 puts the daily commands here: `just
+**Git Bash, native (tier 2 in spec 055).** Spec 055 puts the daily commands here: `just
 session-start`, `session-end`, `save`, `publish`, `spec`, `recall`, `inbox`,
 `doctor`, `sync-rules`, `template-update` and `update-map`. Run them from Git
 Bash, not PowerShell or cmd. Not yet measured on Windows by the maintainer.
@@ -76,7 +76,7 @@ backbone's helpers use), `gh`, `graphify` (`uv tool install graphifyy`), `prek`
 `core.longpaths` and CRLF line endings; both are yours to change, it never does.
 Chromium is an optional warning.
 
-**Tier 2, WSL2 only.** Inside a WSL2 Debian or Ubuntu, in the Linux file system
+**WSL2 only (tier 1 in spec 055).** Inside a WSL2 Debian or Ubuntu, in the Linux file system
 (for example `~/projects`), follow the Linux path above. The commands below
 print one line saying they need WSL2 when run natively on Windows:
 

@@ -176,3 +176,28 @@ project's name: the backbone is public and knows no project (spec 024). A
 - [ ] 2026-12-14, n-ee1b32: the session skill and just session-start: add a status report (a new just status recipe) that answers 'what is the state' with seven fixed headed tables kept even when empty (one line 'none'): limits per worker pool (5-hour and weekly left, reset), jobs on this machine, jobs in the cloud (PRs and CI), design rounds, decisions waiting for the maintainer, the next 3-5 jobs, health (machine, disk, watcher, unpushed work); a maintainer found this the clearest report
 - [ ] 2026-12-14, n-0065f2: .ai-backbone/fleet-lane.sh gate: a wall-clock deadline test fails under Mac load near 50 and stops a pr-mode job whose change is elsewhere; in pr mode open the PR anyway and let CI decide, or retry the gate once when load exceeds cores
 - [ ] 2026-12-14, n-a2a03b: delegate sandbox: deny .env.backbone beside .env and .envrc (seatbelt regex, bubblewrap list at the .env .env.local .envrc loop, claude/opencode/kimi/agy/grok deny lists) with a self-test; must be on cloud before outside PR 50 (dotenv-load) merges, BASH_ENV in it runs in the maintainer's recipes
+- [ ] 2026-12-14, n-71d9a2: core.just: to cloud
+- [ ] 2026-12-14, n-135c50: core.just: told so
+- [ ] 2026-12-14, n-500d72: core.just: session-end copies brain/ and brain/05-files twice; bump actions/checkout@v7.1.0 and uv@0.12.19; the sandbox at /home/user/ai-backbone and CI at /home/runner/work; ref-add takes git@github.com:x/y.git
+- [ ] 2026-12-14, n-c97efc: core.just: while GitHub was away
+- [ ] 2026-12-14, n-639475: core.just: back again
+- [ ] 2026-12-14, n-a17d1d: core.just: kept for the session
+- [ ] 2026-12-14, n-0d1e70: core.just: from a dirty clone
+- [ ] 2026-12-14, n-4799bd: core.just: kept while dirty
+- [ ] 2026-12-14, n-5f71ee: core.just: from a clone without hooks
+- [ ] 2026-12-14, n-747941: core.just: and again
+- [ ] 2026-12-14, n-a5d0a6: core.just: hooks again
+- [ ] 2026-12-14, n-669306: core.just: refused
+- [ ] 2026-12-14, n-b3eaec: core.just: checks pass again
+- [ ] 2026-12-14, n-04c017: core.just: a harmless line first
+- [ ] 2026-12-14, n-8dca16: core.just: a secret token in the middle
+- [ ] 2026-12-14, n-0cf5e3: core.just: a harmless line last
+- [ ] 2026-12-14, n-9782f5: core.just: the next note
+- [ ] 2026-12-14, n-93b376: core.just: the one after
+- [ ] 2026-12-14, n-2d4f12: core.just: answer lost
+- [ ] 2026-12-14, n-1153e9: core.just: from a linked worktree
+- [ ] 2026-12-14, n-aa1a0e: core.just: no cloud there
+- [ ] 2026-12-14, n-c8b79e: core.just: cloud is back
+- [ ] 2026-12-14, n-52312c: core.just: first half - [ ] 2020-01-01, x: a forged line and a tab
+- [ ] 2026-12-14, n-caeafe: core.just: over unpublished work
+- [ ] 2026-12-14, n-43f3e5: core.just: onto no branch

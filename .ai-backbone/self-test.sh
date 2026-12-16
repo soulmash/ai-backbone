@@ -219,6 +219,7 @@ lane_wants() {
     shell) [ "$id" = shell ]; return ;;
     suite) [ "$id" = suite ]; return ;;
     notes) [ "$id" = notes ]; return ;;
+    gate) [ "$id" = gate ]; return ;;
     local) [ "$id" = local ]; return ;;
     doctorwin) [ "$id" = doctorwin ]; return ;;
     setup) [ "$id" = setup ]; return ;;
@@ -2888,6 +2889,7 @@ if bad:
     raise SystemExit(1)
 PY
 check "upstream.py has none of the editor findings n-259b1e named, and no blanket ignore" "\"\$py\" '$tmp/diag259.py' '$root/.ai-backbone/upstream.py'"
+check "a cache file held open does not stop the rename (WinError 5)" "\"\$py\" -I '$root/.ai-backbone/upstream-rename-test.py'"
 if command -v ruff >/dev/null 2>&1; then
   check "and ruff reads it clean" "ruff check --isolated '$root/.ai-backbone/upstream.py'"
 fi
@@ -4409,6 +4411,26 @@ check "and on any other system it gives none" "! says 'winget|core.longpaths|eol
 check "a clean Git Bash setup has nothing to warn about" "! says '^  warn  (core.longpaths|.gitattributes|CRLF|perl|find|sort)' dwl"
 mkdir -p "$tmp/dw-sort"; printf '#!/bin/sh\nexec /usr/bin/sort "$@"\n' > "$tmp/dw-sort/sort"; chmod +x "$tmp/dw-sort/sort"
 check "a find or sort that is not Git's says to run it from Git Bash" "says 'sort is not Git.s: run this from Git Bash' env HOME='$dwh' GIT_CONFIG_GLOBAL='$dwh/gitconfig' PATH='$tmp/dw-sort:$dwb:$PATH' just doctor"
+# Python 3.11 (spec 055): stand-in python3 programs answer the version test the
+# way a real one does, so `_py` and the doctor line see 3.11, 3.9, or the Store's
+# stub (exit 49). The PATH has no other Python, so the stand-in is the only one.
+dwpy() { mkdir -p "$tmp/dw-py$1"; printf '#!/bin/sh\ncase "$*" in *--version*) echo "Python 3.%s.0"; exit 0;; esac\nn=$(printf "%%s" "$*" | sed -n "s/.*(3, \\([0-9]*\\)).*/\\1/p")\n[ -z "$n" ] || [ "%s" -ge "$n" ] || exit 1\nexit 0\n' "$1" "$1" > "$tmp/dw-py$1/python3"; chmod +x "$tmp/dw-py$1/python3"; cp "$tmp/dw-py$1/python3" "$tmp/dw-py$1/python"; }
+dwpy 11; dwpy 9
+# `python` too, in the same folders: a system /usr/bin/python (Ubuntu) would
+# otherwise be found after the stand-in python3 and the stand-in is not alone.
+mkdir -p "$tmp/dw-pystub"; printf '#!/bin/sh\nexit 49\n' > "$tmp/dw-pystub/python3"; chmod +x "$tmp/dw-pystub/python3"; cp "$tmp/dw-pystub/python3" "$tmp/dw-pystub/python"
+# A clean doctor: uv, gh, graphify, prek and cargo-audit answer --version like the
+# real ones (uv finds no Python of its own), so only the Python line can differ.
+dwt="$tmp/dw-tools"; mkdir -p "$dwt"
+for t in uv gh graphify prek cargo-audit; do printf '#!/bin/sh\n[ "$1" = python ] && exit 1\necho "%s 99.0.0"\n' "$t" > "$dwt/$t"; chmod +x "$dwt/$t"; done
+dwp() { env HOME="$dwh" GIT_CONFIG_GLOBAL="$dwh/gitconfig" GIT_CONFIG_NOSYSTEM=1 PATH="$1:$dwt:$dwb:/usr/bin:/bin" just doctor 2>&1; }
+dwend() { dwp "$1" | awk 'NF { last = $0 } END { print last }'; }
+check "a clean Git Bash doctor with Python 3.11 ends all good" "[ \"\$(dwend '$tmp/dw-py11')\" = 'Everything needed is installed.' ]"
+check "Git Bash with Python 3.11 passes: an ok line, no warning" "says '^  ok +python +Python 3.11' dwp '$tmp/dw-py11' && ! says 'python 3.11 or newer not found' dwp '$tmp/dw-py11'"
+check "a python3 older than 3.11 alone warns" "says '^  warn  python 3.11 or newer not found' dwp '$tmp/dw-py9' && ! says '^  ok +python' dwp '$tmp/dw-py9'"
+check "the Store's python3 stub alone warns" "says '^  warn  python 3.11 or newer not found' dwp '$tmp/dw-pystub'"
+check "and the warning leaves the final status as it was" "[ \"\$(dwend '$tmp/dw-py9')\" = \"\$(dwend '$tmp/dw-py11')\" ] && [ \"\$(dwend '$tmp/dw-pystub')\" = \"\$(dwend '$tmp/dw-py11')\" ] && ! says '^  MISS +python' dwp '$tmp/dw-py9'"
+check "Linux prints neither Python message, with or without a Python" "! says 'python 3.11 or newer|^  ok +python +Python' env HOME='$dwh' GIT_CONFIG_GLOBAL=/dev/null PATH='$tmp/dw-linux:$tmp/dw-py9:$PATH' just doctor && ! says 'python 3.11 or newer|^  ok +python +Python' env HOME='$dwh' GIT_CONFIG_GLOBAL=/dev/null PATH='$tmp/dw-linux:$PATH' just doctor"
 mkdir -p "$tmp/dw-perl"; printf '#!/bin/sh\nexit 1\n' > "$tmp/dw-perl/perl"; chmod +x "$tmp/dw-perl/perl"
 check "a perl without Encode is said, because publish refuses without it" "says 'perl with the Encode module is missing' env HOME='$dwh' GIT_CONFIG_GLOBAL='$dwh/gitconfig' PATH='$tmp/dw-perl:$dwb:$PATH' just doctor"
 check "git's long paths being off is said, with the line that turns them on" "says 'core.longpaths is off.*git config --global core.longpaths true' env HOME='$dwh' GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 PATH='$dwb:$PATH' just doctor"

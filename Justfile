@@ -71,7 +71,7 @@ carry commit="":
     fi
     if [ -n "${1:-}" ]; then
       gate=$(mktemp); trap 'rm -f "$gate"' EXIT
-      git show origin/main:.ai-backbone/gate.sh > "$gate" 2>/dev/null || { echo "main has no gate.sh to carry with."; exit 1; }
+      MSYS_NO_PATHCONV=1 git show origin/main:.ai-backbone/gate.sh > "$gate" 2>/dev/null || { echo "main has no gate.sh to carry with."; exit 1; }
       bash "$gate" attend "$1"; exit
     fi
     if [ -z "$(git rev-list -n1 origin/main..origin/cloud 2>/dev/null)" ]; then echo "Nothing waits: cloud has nothing main does not."; exit 0; fi

@@ -1,6 +1,7 @@
 ---
-status: draft
+status: approved
 date: 2026-12-14
+approved: 2026-12-14 (the maintainer on #51: "Scheduling and tracking on native Windows: yes. The worker without a sandbox is off by default. Fenced work on Windows goes through WSL2.")
 ---
 
 # 061 — Windows native fleet and delegate
@@ -92,7 +93,8 @@ Maintainer's decision on #51 (2026-12-14):
    above (Task Scheduler, process helpers, keystore).
 2. **The worker without a sandbox is off by default.** It runs only when the
    person turns it on in writing (`DELEGATE_SANDBOX=off` plus a typed
-   confirmation), on their own machine, after a plain warning that names what
+   confirmation, given once and kept on that machine, so an unattended lane
+   never stops at a prompt), on their own machine, after a plain warning that names what
    it can reach: every file the user can read, their keys, and pushing as
    them. There is no silent fallback from a fenced run to an unfenced one:
    without the opt-in, `just delegate` exits 2 with one line saying how to

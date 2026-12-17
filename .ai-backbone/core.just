@@ -1164,12 +1164,21 @@ sync-rules:
 tools-update:
     #!/usr/bin/env bash
     set -uo pipefail
+    upgrade_uv_tool() {
+      local package="$1" output
+      output=$(uv tool upgrade "$package" 2>&1)
+      # uv keeps exact install pins and tells us when to replace them.
+      case "$output" in
+        *"installed with an exact version pin"*) uv tool install "${package}@latest" 2>&1 | tail -1 ;;
+        *) printf '%s\n' "$output" | tail -1 ;;
+      esac
+    }
     if command -v uv >/dev/null 2>&1; then
-      uv tool upgrade prek 2>&1 | tail -1
-      uv tool upgrade graphifyy 2>&1 | tail -1
+      upgrade_uv_tool prek
+      upgrade_uv_tool graphifyy
       # On Linux just came through uv (setup.sh: rust-just) and brew is not there
-      # to move it; a pinned install stays pinned, which is uv's rule.
-      case "$(uv tool list 2>/dev/null)" in *rust-just*) uv tool upgrade rust-just 2>&1 | tail -1 ;; esac
+      # to move it.
+      case "$(uv tool list 2>/dev/null)" in *rust-just*) upgrade_uv_tool rust-just ;; esac
     else
       echo "uv missing -> curl -LsSf https://astral.sh/uv/install.sh | sh"
     fi

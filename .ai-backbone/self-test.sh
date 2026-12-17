@@ -2077,15 +2077,31 @@ check "nor does one that could not run, and it says so"  "says '^upstream: could
 printf 'print("Everything watched is current.")\n' > .ai-backbone/upstream.py
 check "a session shows what the check printed and does not stamp a week" "says '^Everything watched' weekly && [ ! -e .git/ai-backbone.last-upstream ]"
 cp "$root/.ai-backbone/upstream.py" .ai-backbone/upstream.py; rm -f docs/upstream.toml .git/ai-backbone.last-check .git/ai-backbone.last-upstream
-# tools-update upgraded graphify and left its pin behind: 0.9.62 in the list, 0.9.64
-# installed. Every tool is a stand-in and brew is off the PATH, as in the two
-# tools-update checks above. Four rows: one to move, one a file holds, one a file
-# holds with its keys in another order, one that is ahead of what is installed.
+# tools-update must reinstall an exact-pinned graphify and record the new
+# version. Every tool is a stand-in and brew is off the PATH, as in the two
+# tools-update checks above. Two pins move, two are held in files, and one is
+# ahead of the installed version.
 tu="$tmp/st-tools"; mkdir -p "$tu/bin" "$tu/work/docs"; ln -sf "$(command -v just)" "$tu/bin/just"
-printf '#!/bin/sh\n[ "$1" = --version ] && echo "uv 0.12.19 (x 2026-09-25)"\nexit 0\n' > "$tu/bin/uv"
-printf '#!/bin/sh\necho "graphify 0.9.64"\n' > "$tu/bin/graphify"
+cat > "$tu/bin/uv" <<'EOF'
+#!/bin/sh
+case "$*" in
+  --version) echo "uv 0.12.19 (x 2026-09-25)" ;;
+  "tool upgrade graphifyy")
+    if [ "$(cat "$GRAPHIFY_VERSION")" = 0.9.62 ]; then
+      echo "Nothing to upgrade" >&2
+      echo 'hint: `graphifyy` is pinned to `0.9.62` (installed with an exact version pin); reinstall with `uv tool install graphifyy@latest`' >&2
+    else
+      echo "Nothing to upgrade" >&2
+    fi ;;
+  "tool install graphifyy@latest")
+    echo 0.9.64 > "$GRAPHIFY_VERSION"
+    echo "Reinstalled graphifyy" ;;
+esac
+EOF
+printf '#!/bin/sh\nprintf "graphify %%s\\n" "$(cat "$GRAPHIFY_VERSION")"\n' > "$tu/bin/graphify"
+echo 0.9.62 > "$tu/graphify-version"
 printf '#!/bin/sh\necho "prek 0.5.3 (b7eb60271 2026-09-13)"\n' > "$tu/bin/prek"
-chmod +x "$tu"/bin/*
+chmod +x "$tu/bin/uv" "$tu/bin/graphify" "$tu/bin/prek"
 cat > "$tu/work/docs/upstream.toml" <<'TOML'
 [[watch]]
 name = "map"
@@ -2116,12 +2132,12 @@ source = "pypi:uv"
 pin = "0.12.0"
 TOML
 cp "$tu/work/docs/upstream.toml" "$tu/before.toml"
-tools_update() { env PATH="$tu/bin:/usr/bin:/bin" just -f "$root/Justfile" -d "$tu/work" tools-update; }
+tools_update() { env GRAPHIFY_VERSION="$tu/graphify-version" PATH="$tu/bin:/usr/bin:/bin" just -f "$root/Justfile" -d "$tu/work" tools-update; }
 out=$(tools_update 2>&1)
-check "tools-update moves the pin of a tool no file holds to what is installed, and says so" "grep -q '^docs/upstream.toml: map pin 0.9.62 -> 0.9.64' <<<\"\$out\" && grep -q '^pin = \"0.9.64\"   # by hand\$' '$tu/work/docs/upstream.toml'"
+check "tools-update reinstalls an exact-pinned tool at latest and records its new version" "grep -q '^docs/upstream.toml: map pin 0.9.62 -> 0.9.64' <<<\"\$out\" && grep -q '^pin = \"0.9.64\"   # by hand\$' '$tu/work/docs/upstream.toml'"
 changed=$(diff "$tu/before.toml" "$tu/work/docs/upstream.toml")
 check "a row read from PyPI moves too (spec 021)" "grep -q '^docs/upstream.toml: installer pin 0.12.0 -> 0.12.19' <<<\"\$out\""
-check "and that one line only, once: not a pin a file holds, not one that is ahead" "[ \$(grep -c '^[<>]' <<<\"\$changed\") -eq 4 ] && ! says ' pin .* -> ' tools_update"
+check "only eligible pins move, and the next run needs no reinstall" "[ \$(grep -c '^[<>]' <<<\"\$changed\") -eq 4 ] && ! says ' pin .* -> |Reinstalled graphifyy' tools_update"
 # hooks-install in a sandbox: prek wants a Go from go.dev, which is closed there.
 # The stand-in prek prepares its hooks only when the go first on the PATH is the
 # one it asked for, and names that one in the log file it was handed, as prek

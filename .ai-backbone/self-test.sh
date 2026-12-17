@@ -206,7 +206,7 @@ lane_wants() {
     all) return 0 ;;
     rest)
       case "$id" in
-        suite|project|budget|save|clone|local|stable|session|radar|lint|plain|checks|build|flutter|ideas|notes|b27|b28|walk|fleet|fleetdisk|ports|panel|clash|profile|leaks|clean|inbox|recall|doctorwin|case) return 0 ;;
+        suite|project|budget|save|group-save|clone|local|stable|session|radar|lint|plain|checks|build|flutter|ideas|notes|b27|b28|walk|fleet|fleetdisk|ports|panel|clash|profile|leaks|clean|inbox|recall|doctorwin|case) return 0 ;;
       esac
       return 1 ;;
     delegate) [ "$id" = delegate ] || [ "$id" = sccache ] || [ "$id" = sbxgit ] || [ "$id" = slots ]; return ;;
@@ -217,6 +217,7 @@ lane_wants() {
     sbxgit) [ "$id" = sbxgit ]; return ;;
     # One section alone, for the agent building it (spec 047).
     shell) [ "$id" = shell ]; return ;;
+    group-save) [ "$id" = group-save ]; return ;;
     suite) [ "$id" = suite ]; return ;;
     notes) [ "$id" = notes ]; return ;;
     gate) [ "$id" = gate ]; return ;;
@@ -1421,6 +1422,48 @@ check "backbone-note with no backbone nearby writes nothing"  "! AI_BACKBONE='$t
 # spec 013, save-ci-update: what save, ci, publish and template-update learned
 # while the backlog was cleared. The checks have a project of their own, so that
 # nothing planted here reaches the checks around them.
+fi
+if lane_wants group-save; then
+section "save scope in a group shell (spec 048)"
+(
+  set -e
+  mkdir -p "$tmp/group-save"
+  cd "$tmp/group-save"
+  git init -q
+  git config core.hooksPath "$tmp/no-hooks"
+  mkdir -p .ai-backbone src/fleet
+  cp "$root"/.ai-backbone/{core.just,groups.py,profile_check.py} .ai-backbone/
+  printf "import '.ai-backbone/core.just'\n" > Justfile
+  printf 'layout = "group"\n\n[repos.app]\nkind = "own"\nvisibility = "private"\nremote = ""\n' > .ai-backbone/project.toml
+  printf 'brain/\n' > .gitignore
+  git init -q repos/app
+  git -C repos/app commit -qm 'chore: start the project' --allow-empty
+  just _group-init
+  printf 'before\n' > src/fleet/hatlar.conf
+  printf 'before\n' > src/fleet/desk-context.py
+  git add -A
+  git commit -qm 'chore: start the shell'
+)
+[ $? -eq 0 ] || exit 1
+cd "$tmp/group-save" || exit 1
+printf 'after\n' >> src/fleet/hatlar.conf
+printf 'after\n' >> src/fleet/desk-context.py
+git add src/fleet/desk-context.py
+was=$(git rev-parse HEAD)
+out=$(just save 'chore: group save' 2>&1); rc=$?
+check "a group save explains its scope and names staged and unstaged shell work it skipped" \
+  "[ $rc -eq 0 ] && grep -q 'Skipped shell files outside the group save scope' <<<\"\$out\" && grep -q 'just save shell' <<<\"\$out\" && grep -q 'M  src/fleet/desk-context.py' <<<\"\$out\" && grep -q ' M src/fleet/hatlar.conf' <<<\"\$out\" && ! grep -q 'Nothing new to save' <<<\"\$out\""
+check "the skipped edits stay staged and unstaged as before" \
+  "[ \"\$(git rev-parse HEAD)\" = '$was' ] && [ \"\$(git diff --cached --name-only)\" = src/fleet/desk-context.py ] && [ \"\$(git diff --name-only)\" = src/fleet/hatlar.conf ]"
+printf 'Project rule.\n' >> docs/rules/app.md
+out=$(just save 'chore: update project rules' 2>&1); rc=$?
+check "a group save commits its project rules and reports only the skipped files" \
+  "[ $rc -eq 0 ] && [ \"\$(git diff-tree --no-commit-id --name-only -r HEAD)\" = docs/rules/app.md ] && grep -q 'Skipped shell files' <<<\"\$out\" && ! grep -q '^    .*docs/rules/app.md' <<<\"\$out\""
+check "a shell save commits both files" \
+  "just save shell 'chore: shell save' && [ \"\$(git diff-tree --no-commit-id --name-only -r HEAD)\" = \$'src/fleet/desk-context.py\\nsrc/fleet/hatlar.conf' ]"
+check "a clean group save still says there is nothing new" \
+  "says '^Nothing new to save' just save 'chore: clean save'"
+cd "$root" || exit 1
 fi
 if lane_wants save; then
 section "save, ci and template-update (spec 013)"

@@ -5528,7 +5528,7 @@ save msg *paths:
     # notes, specs and docs in the shell's own, with the same message. Named
     # paths go where they are. The code first: a refused code save stops the
     # save before the shell's part, so the two never tell different stories.
-    repo_saved=""; code=$(just _code-dir)
+    repo_saved=""; group_skipped=""; code=$(just _code-dir)
     # A shell sends through publish, whose scan stands before the public remote.
     # The setting that governs it lives in what was saved: a group repository
     # publishes itself on every save only when repos/<name>/ asks for it, and
@@ -5580,6 +5580,15 @@ save msg *paths:
                           AGENTS.md CLAUDE.md GEMINI.md Justfile .gitignore docs/upstream.toml docs/rules; do
           if [ -n "$(git status --porcelain -- "$shell_path" 2>/dev/null)" ]; then paths+=("$PWD/$shell_path"); fi
         done
+        # Report shell changes outside the selected paths even when there is
+        # nothing to commit for the project. They belong to a shell save.
+        excluded=()
+        for p in ${paths[@]+"${paths[@]}"}; do excluded+=(":(top,literal,exclude)${p#"$PWD"/}"); done
+        group_skipped=$(git status --short --untracked-files=all -- . ${excluded[@]+"${excluded[@]}"})
+        if [ -n "$group_skipped" ]; then
+          echo 'Skipped shell files outside the group save scope. Use just save shell "<message>" to save them.'
+          printf '%s\n' "$group_skipped" | sed 's/^/    /'
+        fi
         if [ ${#paths[@]} -eq 0 ]; then shell_send; exit 0; fi
         rest=("${paths[@]}")
       fi
@@ -5607,7 +5616,11 @@ save msg *paths:
     fi
     stage
     if [ ${#paths[@]} -gt 0 ]; then quiet() { git diff --cached --quiet -- "${paths[@]}"; }; else quiet() { git diff --cached --quiet; }; fi
-    if quiet; then if [ -n "$repo_saved" ]; then shell_send; else just _msg nothing-new; fi; exit 0; fi
+    if quiet; then
+      if [ -n "$repo_saved" ]; then shell_send
+      elif [ -z "$group_skipped" ]; then just _msg nothing-new; fi
+      exit 0
+    fi
     # Messages start with the kind of change. A plain message gets "chore: ".
     if ! printf '%s' "$msg" | grep -qE '^(feat|fix|docs|chore|test|refactor|style|perf|build|ci|revert)(\([^)]*\))?!?: '; then
       msg="chore: $msg"
@@ -5766,7 +5779,7 @@ save msg *paths:
       fi
     fi
     # What a save of named paths left, so nobody believes it all went.
-    if [ ${#paths[@]} -gt 0 ]; then
+    if [ ${#paths[@]} -gt 0 ] && [ -z "$group_skipped" ]; then
       left=$(git status --short --untracked-files=all 2>/dev/null || true)
       if [ -n "$left" ]; then
         echo "  not in this save, still unsaved: $(wc -l <<< "$left" | tr -d ' ') file(s)"

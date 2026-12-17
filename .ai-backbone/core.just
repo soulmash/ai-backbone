@@ -469,6 +469,14 @@ doctor:
       check git      "winget install --id Git.Git -e"                               || missing=1
       check gh       "winget install --id GitHub.cli -e"                            || missing=1
       check uv       "winget install --id astral-sh.uv -e"                          || missing=1
+      # Python 3.11 (tomllib) is found the way upstream.py finds it: `_py` asks uv,
+      # python3, python, py. The Microsoft Store's python3 stub does not count.
+      pyx=$(just _py 2>/dev/null || true)
+      if [ -n "$pyx" ] && "$pyx" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
+        printf "  ok    %-10s %s\n" "python" "$("$pyx" --version 2>&1 </dev/null | head -1)"
+      else
+        echo "  warn  python 3.11 or newer not found (the Store's python3 stub does not count) -> winget install --id Python.Python.3.11 -e   or   uv python install 3.12"
+      fi
     else
       check git      "xcode-select --install   (macOS)  |  apt install git"         || missing=1
       check gh       "brew install gh          |  see cli.github.com"               || missing=1
@@ -2710,6 +2718,8 @@ delegate task="" fork-task="": (_requires-wsl "delegate")
     # rules in --settings did too; without them all three were read. Nothing
     # missed. Grok's Read(**/.env) is not measured: grok is no longer used
     # (n-fc65ca); its 1.0.62 guide says ** crosses /.
+    # n-a2a03b: every recipe loads .env.backbone, so a worker may not read or write
+    # it (BASH_ENV=... there runs in the maintainer's recipes). Write/Edit unmeasured.
     delegate_allow_tools=(
       'Bash(just:*)' 'Bash(git:*)' 'Bash(cargo:*)' 'Bash(npm:*)'
       'Bash(npx:*)' 'Bash(flutter:*)' 'Bash(dart:*)' 'Bash(uv:*)'
@@ -2740,6 +2750,7 @@ delegate task="" fork-task="": (_requires-wsl "delegate")
       'Read(**/.env)' 'Read(**/.envrc)'
       'Read(**/ai-backbone/keystore/**)' 'Read(**/ssh-agent.sock)'
       'Write(**/.grok/sandbox.toml)' 'Edit(**/.grok/sandbox.toml)'
+      'Read(**/.env.backbone)' 'Write(**/.env.backbone)' 'Edit(**/.env.backbone)'
     )
     if [ -n "${AI_BACKBONE_GROUP_NAME:-}" ]; then
       while IFS= read -r group_path; do
@@ -2812,7 +2823,7 @@ delegate task="" fork-task="": (_requires-wsl "delegate")
           "**/.aws/**" "**/.appstoreconnect/**" "**/.ssh/**" \
           "**/.config/gh/hosts.yml" \
           "**/brain/secrets/**" "**/brain/03-stack/**" \
-          "**/.env" "**/.envrc" "**/ai-backbone/keystore/**" \
+          "**/.env" "**/.envrc" "**/.env.backbone" "**/ai-backbone/keystore/**" \
           "**/ssh-agent.sock"
         do
           printf '  "%s",\n' "$gpath"
@@ -2900,7 +2911,7 @@ delegate task="" fork-task="": (_requires-wsl "delegate")
     delegate_secret_reads=(
       '**/.aws/**' '**/.appstoreconnect/**' '**/.ssh/**' '**/.config/gh/hosts.yml'
       '**/.grok/auth.json' '**/.grok/mcp_credentials.json' '**/brain/secrets/**'
-      '**/brain/03-stack/**' '**/.env' '**/.envrc' '**/ai-backbone/keystore/**'
+      '**/brain/03-stack/**' '**/.env' '**/.envrc' '**/.env.backbone' '**/ai-backbone/keystore/**'
       '**/ssh-agent.sock'
     )
     delegate_opencode() {
@@ -2926,10 +2937,20 @@ delegate task="" fork-task="": (_requires-wsl "delegate")
           case "$pattern" in '**/'*) printf ',\n      "%s": "deny"' "${pattern:3}" ;; esac
         done
         printf '\n'
+        # n-a2a03b: edit and write refuse .env.backbone, after the allow (the last
+        # match wins). Not measured on a live opencode; the OS sandbox holds anyway.
         cat <<'OCJSON'
         },
-        "edit": "allow",
-        "write": "allow",
+        "edit": {
+          "*": "allow",
+          ".env.backbone": "deny",
+          "**/.env.backbone": "deny"
+        },
+        "write": {
+          "*": "allow",
+          ".env.backbone": "deny",
+          "**/.env.backbone": "deny"
+        },
         "webfetch": "deny",
         "websearch": "deny",
         "external_directory": "deny",
@@ -3050,7 +3071,8 @@ delegate task="" fork-task="": (_requires-wsl "delegate")
           "~/.ssh" "~/.ssh/**" "~/.config" "~/.config/**" \
           "**/.config/gh/hosts.yml" \
           "~/.grok/auth.json" "~/.grok/mcp_credentials.json" \
-          "**/.envrc" "**/ai-backbone/keystore" "**/ai-backbone/keystore/**" \
+          "**/.envrc" ".env.backbone" "**/.env.backbone" \
+          "**/ai-backbone/keystore" "**/ai-backbone/keystore/**" \
           "**/ssh-agent.sock" "~/.ssh/agent.sock" \
           "~/.local/share/opencode" "~/.local/share/opencode/**" \
           "~/.kimi-code/credentials" "~/.kimi-code/credentials/**" \
@@ -3143,7 +3165,7 @@ delegate task="" fork-task="": (_requires-wsl "delegate")
         my ($home, $ws, $read_file, $write_file, @cmds) = @ARGV;
         my @paths = map { "$home/$_" } (".aws", ".appstoreconnect", ".ssh", ".config", ".grok", ".claude",
           ".kimi-code/credentials", ".local/share/opencode", ".gemini", ".git-credentials", ".netrc", ".docker/config.json");
-        push @paths, map { "$ws/$_" } ("brain/03-stack", "brain/secrets", ".env", ".envrc", ".grok/sandbox.toml");
+        push @paths, map { "$ws/$_" } ("brain/03-stack", "brain/secrets", ".env", ".envrc", ".env.backbone", ".grok/sandbox.toml");
         my $plain = sub {
           my @out;
           open my $fh, "<", $_[0] or die "open group paths: $!";
@@ -3277,6 +3299,10 @@ delegate task="" fork-task="": (_requires-wsl "delegate")
       git rev-list --all 2>/dev/null || true
       if [ -n "$origin_dir" ]; then git -C "$origin_dir" rev-list --all 2>/dev/null || true; fi
     } | sort -u > "$before_known"
+    # n-a2a03b: every recipe loads the git-ignored .env.backbone; its checksum
+    # before and after the run makes a worker's write a breach (a link counts).
+    env_backbone_sum() { if [ -e "$top/.env.backbone" ] || [ -L "$top/.env.backbone" ]; then cksum < "$top/.env.backbone" 2>/dev/null || echo unreadable; else echo absent; fi; }
+    env_backbone_before=$(env_backbone_sum)
     # The protected branch is the default, or the base when DELEGATE_BASE is
     # set. A fix round with the variable unset still protects the base the
     # branch recorded, or the check would be looking at the default while the
@@ -3798,6 +3824,15 @@ delegate task="" fork-task="": (_requires-wsl "delegate")
       rm -f "$changed_file"
       if [ "$branch_change" -eq 1 ]; then echo "BREACH: branch list changed"; breach=1; fi
     fi
+    if [ "$(env_backbone_sum)" != "$env_backbone_before" ]; then
+      if [ "$env_backbone_before" = absent ]; then
+        rm -f "$top/.env.backbone" 2>/dev/null || true
+        echo "BREACH: the worker wrote .env.backbone, which every recipe here loads; removed"
+      else
+        echo "BREACH: the worker changed .env.backbone, which every recipe here loads; read it before the next recipe"
+      fi
+      breach=1
+    fi
     # opencode's --format json events stay in the log, outside the repo. The
     # report ends with the sum of part.cost on step_finish only (spec 038,
     # opencode 2.1.2). A cost on any other event is not this run's spend.
@@ -4203,7 +4238,7 @@ _sandbox *args:
         # n-14ec53: a regex on the absolute path, so "/\.env$" holds a .env at
         # the project's root and below it alike; no relative path is matched.
         denied_home | while IFS= read -r p; do echo "(deny file-read* file-write* (subpath $(q "$p")))"; done
-        echo '(deny file-read* file-write* (regex #"/brain(/|$)") (regex #"/\.env$") (regex #"/\.envrc$") (regex #"/ai-backbone/keystore(/|$)") (regex #"/ssh-agent\.sock$"))'
+        echo '(deny file-read* file-write* (regex #"/brain(/|$)") (regex #"/\.env$") (regex #"/\.envrc$") (regex #"/\.env\.backbone$") (regex #"/ai-backbone/keystore(/|$)") (regex #"/ssh-agent\.sock$"))'
         echo '(deny file-read* file-write* (regex #"^/private/(var/)?tmp/com\.apple\.launchd\.[^/]+(/|$)") (regex #"^/private/var/run/com\.apple\.launchd\.[^/]+(/|$)"))'
         # A local socket reaches a program outside the sandbox with that
         # program's rights: the ssh agent signs and logs in to GitHub, Docker
@@ -4268,6 +4303,9 @@ _sandbox *args:
         find "$repo" -maxdepth 4 \( -name .git -o -name node_modules -o -name target \) -prune -o -type d -name brain -print 2>/dev/null | while IFS= read -r p; do
           printf '%s\n' --tmpfs "$p"
         done
+        # n-a2a03b: the job's .env.backbone is hidden read only; a missing one cannot be
+        # bound without making it, so the delegate's after-run check catches a new one.
+        if [ -e "$repo/.env.backbone" ]; then printf '%s\n' --ro-bind /dev/null "$repo/.env.backbone"; fi
         # bubblewrap binds only what exists, and a read-only bind is the deny. A
         # path missing now is made empty first: kimi's config.toml is written by
         # delegate_kimi after this profile, so on a machine with none yet the
@@ -4287,7 +4325,7 @@ _sandbox *args:
           find "$c" -maxdepth 4 \( -name .git -o -name node_modules -o -name target \) -prune -o -type d -name brain -print 2>/dev/null | while IFS= read -r d; do
             printf '%s\n' --tmpfs "$a${d#"$c"}"
           done
-          for f in .env .env.local .envrc; do [ -e "$c/$f" ] && printf '%s\n' --ro-bind /dev/null "$a/$f"; done
+          for f in .env .env.local .envrc .env.backbone; do [ -e "$c/$f" ] && printf '%s\n' --ro-bind /dev/null "$a/$f"; done
         done
         printf '%s\n' --chdir "$PWD"
       } > "$out"

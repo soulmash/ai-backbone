@@ -94,6 +94,7 @@ src/README.md
 [backbone]
 .ai-backbone/self-test.sh
 .ai-backbone/forks-test.sh
+.ai-backbone/upstream-rename-test.py
 .ai-backbone/inbox-test.sh
 .ai-backbone/groups-test.sh
 .ai-backbone/public-profile-test.sh

@@ -15,9 +15,9 @@ does. It is here so you know what the agent is talking about.
 
 ## 1. Install the tools
 
-The backbone supports macOS and Linux. Native Windows is not supported; on
-Windows, use WSL2 and follow the Linux path below, with the project inside the
-Linux file system and not under `/mnt/c`. The maintainer has not measured it there.
+The backbone supports macOS and Linux. Windows has two tiers (spec 055): Git Bash
+runs the daily commands, and WSL2 runs everything. The steps for both are in
+[Windows](#windows) below. The maintainer has not measured either on Windows yet.
 
 One command installs everything that is missing and asks before it starts:
 
@@ -43,6 +43,51 @@ Afterwards, and any time later, `just doctor` says what is missing. If a tool
 cannot be installed, the script shows what the installer answered and asks you
 to run it again once that is fixed. A missing prek or graphify (on Linux, a
 missing just too) is asked for twice before that.
+
+### Windows
+
+Two tiers, as spec 055 sets them.
+
+**Git Bash, native (tier 2 in spec 055).** Spec 055 puts the daily commands here: `just
+session-start`, `session-end`, `save`, `publish`, `spec`, `recall`, `inbox`,
+`doctor`, `sync-rules`, `template-update` and `update-map`. Run them from Git
+Bash, not PowerShell or cmd. Not yet measured on Windows by the maintainer.
+Install in a Windows terminal (winget comes with Windows 11):
+
+```
+winget install --id Git.Git -e
+winget install --id Casey.Just -e
+winget install --id astral-sh.uv -e
+winget install --id GitHub.cli -e
+```
+
+Then open a new **Git Bash** window (Start menu > Git Bash) and run the rest there:
+
+```bash
+sh .ai-backbone/setup.sh   # asks first; installs what is still missing
+just doctor                # names the install line of anything left
+```
+
+Prerequisites, as `just doctor` checks them: Git for Windows (Git Bash, and the
+`perl` that `just publish` needs), `just`, `uv` (it brings the Python the
+backbone's helpers use), `gh`, `graphify` (`uv tool install graphifyy`), `prek`
+(`uv tool install prek`) and `cargo-audit` (`cargo install cargo-audit --version
+0.23.0 --locked`, so Rust's `cargo` must exist). `doctor` also warns about
+`core.longpaths` and CRLF line endings; both are yours to change, it never does.
+Chromium is an optional warning.
+
+**WSL2 only (tier 1 in spec 055).** Inside a WSL2 Debian or Ubuntu, in the Linux file system
+(for example `~/projects`), follow the Linux path above. The commands below
+print one line saying they need WSL2 when run natively on Windows:
+
+- `fleet`, `fleet-install`, `fleet-uninstall`, `fleet-watch`
+- `delegate`, `delegate-accept`, `delegate-drop`
+- `secrets-to-brain`, `secrets-to-keystore`
+- `vault-sweep`, `vault-sweep-install`, `vault-sweep-remove`
+- the second copy of `brain/` that `session-end` makes, and the moves that
+  carry a key or a secret to another disk
+
+PowerShell is not covered yet: run `just` from Git Bash.
 
 ## 2. Make a project
 
@@ -366,7 +411,7 @@ of the job's own, removed when the job ends. Refused even inside those:
 `~/.ssh`, `~/.aws`, `~/.config/gh`, `~/.googleplay`, `~/.gnupg`,
 `~/Library/Keychains`, iCloud Drive, CodexBar's provider keys (`~/.config/codexbar`,
 `~/.codexbar`, `~/Library/Application Support/CodexBar`), every `brain/`
-folder, `.env` files, the
+folder, `.env`, `.envrc` and `.env.backbone` files, the
 crate, pub and npm credential files, and every other repository under
 `~/Desktop/projects`. The job's hooks are read only, so the worker cannot
 remove the hook that refuses a merge. The job log, where the worker's output
@@ -383,6 +428,14 @@ server outside the sandbox first (`TMPDIR=~/.cache/sccache-tmp`,
 server lives on in the job's deleted temp folder; if the sandbox cannot reach
 it, the job builds with `RUSTC_WRAPPER` empty and the report says so in an
 `sccache:` line.
+
+`.env.backbone` is loaded by every recipe and ignored by git, so a line a
+worker put there would run in your own recipes and never show in a diff.
+Every worker's deny list refuses it, read and write, beside `.env` and
+`.envrc`, and the sandbox does too. bubblewrap can hide only a file that is
+already there, so `just delegate` also compares the file before and after the
+worker: one the worker wrote is a `BREACH` and is removed; one it changed is a
+`BREACH` that says to read it before the next recipe.
 
 A new project, and `just template-update` on one already there, add Claude
 Code allow rules for those four commands when `WORKER` is set. A rule the

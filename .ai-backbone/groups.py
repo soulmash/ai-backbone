@@ -225,7 +225,13 @@ def configure_opencode(root, name, path):
     for pattern in limits["read_deny"]:
         permission["read"][pattern] = "deny"
     permission["external_directory"] = {"*": "deny", **{pattern: "allow" for pattern in limits["read_allow"]}}
-    permission["edit"] = {"*": "deny", **{pattern: "deny" for pattern in limits["write_deny"]}, limits["repo_write"]: "allow"}
+    # n-a2a03b: the delegate's own write denies (.env.backbone) stay, after the
+    # repository's allow, since the last match wins.
+    own = permission.get("edit")
+    kept = {k: v for k, v in own.items() if k != "*" and v == "deny"} if isinstance(own, dict) else {}
+    permission["edit"] = {
+        "*": "deny", **{pattern: "deny" for pattern in limits["write_deny"]}, limits["repo_write"]: "allow", **kept
+    }
     permission["write"] = dict(permission["edit"])
     path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8", newline="\n")
 

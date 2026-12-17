@@ -377,6 +377,14 @@ for adapter in grok claude; do
 done
 check "opencode allows selected reads and repository writes but denies other projects" \
   "grep -qF '\"$g48_real/docs/specs/alpha/**\": \"allow\"' '$tmp/g48-opencode.config' && grep -qF '\"$g48_real/.agents/skills/**\": \"allow\"' '$tmp/g48-opencode.config' && grep -qF '\"$g48_real/repos/alpha/**\": \"allow\"' '$tmp/g48-opencode.config' && grep -qF '\"$g48_real/repos/beta/**\": \"deny\"' '$tmp/g48-opencode.config' && grep -qF '\"$g48_real/brain/03-stack/**\": \"deny\"' '$tmp/g48-opencode.config'"
+# n-a2a03b: the group rewrites edit and write; the .env.backbone denies stay, last.
+oc_group_env_denied() {
+  perl -MJSON::PP -0777 -e 'my $p = decode_json(scalar <STDIN>)->{permission};
+    for my $t ("edit", "write") { for my $f (".env.backbone", "**/.env.backbone") { ($p->{$t}{$f} // "") eq "deny" or die "$t $f is not denied\n" } }' < "$1" || return 1
+  perl -0777 -ne '/\/repos\/alpha\/\*\*": "allow",\s*"\.env\.backbone": "deny"/ or exit 1' "$1"
+}
+check "opencode in a group still refuses a write of .env.backbone, after the repository's allow (n-a2a03b)" \
+  "oc_group_env_denied '$tmp/g48-opencode.config'"
 check "kimi allows selected reads and repository writes before its group denials" \
   "grep -qF 'pattern = \"Read($g48_real/docs/specs/alpha/**)\"' '$tmp/g48-kimi.config' && grep -qF 'pattern = \"Write($g48_real/repos/alpha/**)\"' '$tmp/g48-kimi.config' && grep -qF 'pattern = \"Read($g48_real/repos/beta/**)\"' '$tmp/g48-kimi.config' && grep -qF 'pattern = \"Write($g48_real/docs/**)\"' '$tmp/g48-kimi.config' && grep -qF 'pattern = \"Read($g48_real/brain/secrets/**)\"' '$tmp/g48-kimi.config'"
 check "antigravity denies other projects, secrets and shell writes for the group run" \

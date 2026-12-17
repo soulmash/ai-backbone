@@ -3,7 +3,7 @@
 One folder that gives every project you build with an AI coding agent the same
 ground: rules the agent reads (`AGENTS.md`), one-word commands (`just save`),
 a plan before code, a secret scan on every save, and private notes that never
-reach GitHub. Any language. macOS and Linux, and Windows through WSL2 (see
+reach GitHub. Any language. macOS and Linux, and Windows through Git Bash and WSL2 (see
 [Start](#start)). It speaks English and Turkish. No API key, no server.
 
 Measured on Claude Code, Cursor and opencode: which agent reads the rules and
@@ -41,7 +41,7 @@ update replaces only the files the backbone owns and never yours.
 Four steps, meant to take about five minutes plus the downloads.
 
 1. **Get the folder**, where your projects live (the Desktop is fine):
-   `git clone https://github.com/yerlytech/ai-backbone.git`. Download ZIP
+   `git clone https://github.com/yerly-tech/ai-backbone.git`. Download ZIP
    works too if you rename the unzipped folder from `ai-backbone-main` to
    `ai-backbone`: your projects find the backbone by that name, next to them,
    and it stays there. You cannot push to this repository and do not need to:
@@ -64,10 +64,12 @@ Four steps, meant to take about five minutes plus the downloads.
 Rather type it yourself? In the `ai-backbone` folder, steps 3 and 4 are
 `sh .ai-backbone/setup.sh` and `just new-project my-app`.
 
-**On Windows**, use WSL2 and follow the Linux path inside it. Keep the project
-in the Linux file system (for example `~/projects`), not under `/mnt/c`. This
-is the Linux path; the maintainer has not measured it on Windows, and a
-contributor's measurement is welcome.
+**On Windows**, install Git for Windows and run the daily commands from Git Bash.
+The commands that need WSL2 instead, with the install lines, are in
+[docs/01-getting-started.md](docs/01-getting-started.md#windows). For those,
+use WSL2 and follow the Linux path inside it, keeping the project in the Linux
+file system (for example `~/projects`), not under `/mnt/c`. The maintainer has
+not measured either on Windows; a contributor's measurement is welcome.
 
 ## What it does for you
 

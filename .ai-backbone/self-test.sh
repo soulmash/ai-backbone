@@ -219,6 +219,7 @@ lane_wants() {
     shell) [ "$id" = shell ]; return ;;
     suite) [ "$id" = suite ]; return ;;
     notes) [ "$id" = notes ]; return ;;
+    gate) [ "$id" = gate ]; return ;;
     local) [ "$id" = local ]; return ;;
     doctorwin) [ "$id" = doctorwin ]; return ;;
     setup) [ "$id" = setup ]; return ;;
@@ -2888,6 +2889,7 @@ if bad:
     raise SystemExit(1)
 PY
 check "upstream.py has none of the editor findings n-259b1e named, and no blanket ignore" "\"\$py\" '$tmp/diag259.py' '$root/.ai-backbone/upstream.py'"
+check "a cache file held open does not stop the rename (WinError 5)" "\"\$py\" -I '$root/.ai-backbone/upstream-rename-test.py'"
 if command -v ruff >/dev/null 2>&1; then
   check "and ruff reads it clean" "ruff check --isolated '$root/.ai-backbone/upstream.py'"
 fi
@@ -4409,6 +4411,26 @@ check "and on any other system it gives none" "! says 'winget|core.longpaths|eol
 check "a clean Git Bash setup has nothing to warn about" "! says '^  warn  (core.longpaths|.gitattributes|CRLF|perl|find|sort)' dwl"
 mkdir -p "$tmp/dw-sort"; printf '#!/bin/sh\nexec /usr/bin/sort "$@"\n' > "$tmp/dw-sort/sort"; chmod +x "$tmp/dw-sort/sort"
 check "a find or sort that is not Git's says to run it from Git Bash" "says 'sort is not Git.s: run this from Git Bash' env HOME='$dwh' GIT_CONFIG_GLOBAL='$dwh/gitconfig' PATH='$tmp/dw-sort:$dwb:$PATH' just doctor"
+# Python 3.11 (spec 055): stand-in python3 programs answer the version test the
+# way a real one does, so `_py` and the doctor line see 3.11, 3.9, or the Store's
+# stub (exit 49). The PATH has no other Python, so the stand-in is the only one.
+dwpy() { mkdir -p "$tmp/dw-py$1"; printf '#!/bin/sh\ncase "$*" in *--version*) echo "Python 3.%s.0"; exit 0;; esac\nn=$(printf "%%s" "$*" | sed -n "s/.*(3, \\([0-9]*\\)).*/\\1/p")\n[ -z "$n" ] || [ "%s" -ge "$n" ] || exit 1\nexit 0\n' "$1" "$1" > "$tmp/dw-py$1/python3"; chmod +x "$tmp/dw-py$1/python3"; cp "$tmp/dw-py$1/python3" "$tmp/dw-py$1/python"; }
+dwpy 11; dwpy 9
+# `python` too, in the same folders: a system /usr/bin/python (Ubuntu) would
+# otherwise be found after the stand-in python3 and the stand-in is not alone.
+mkdir -p "$tmp/dw-pystub"; printf '#!/bin/sh\nexit 49\n' > "$tmp/dw-pystub/python3"; chmod +x "$tmp/dw-pystub/python3"; cp "$tmp/dw-pystub/python3" "$tmp/dw-pystub/python"
+# A clean doctor: uv, gh, graphify, prek and cargo-audit answer --version like the
+# real ones (uv finds no Python of its own), so only the Python line can differ.
+dwt="$tmp/dw-tools"; mkdir -p "$dwt"
+for t in uv gh graphify prek cargo-audit; do printf '#!/bin/sh\n[ "$1" = python ] && exit 1\necho "%s 99.0.0"\n' "$t" > "$dwt/$t"; chmod +x "$dwt/$t"; done
+dwp() { env HOME="$dwh" GIT_CONFIG_GLOBAL="$dwh/gitconfig" GIT_CONFIG_NOSYSTEM=1 PATH="$1:$dwt:$dwb:/usr/bin:/bin" just doctor 2>&1; }
+dwend() { dwp "$1" | awk 'NF { last = $0 } END { print last }'; }
+check "a clean Git Bash doctor with Python 3.11 ends all good" "[ \"\$(dwend '$tmp/dw-py11')\" = 'Everything needed is installed.' ]"
+check "Git Bash with Python 3.11 passes: an ok line, no warning" "says '^  ok +python +Python 3.11' dwp '$tmp/dw-py11' && ! says 'python 3.11 or newer not found' dwp '$tmp/dw-py11'"
+check "a python3 older than 3.11 alone warns" "says '^  warn  python 3.11 or newer not found' dwp '$tmp/dw-py9' && ! says '^  ok +python' dwp '$tmp/dw-py9'"
+check "the Store's python3 stub alone warns" "says '^  warn  python 3.11 or newer not found' dwp '$tmp/dw-pystub'"
+check "and the warning leaves the final status as it was" "[ \"\$(dwend '$tmp/dw-py9')\" = \"\$(dwend '$tmp/dw-py11')\" ] && [ \"\$(dwend '$tmp/dw-pystub')\" = \"\$(dwend '$tmp/dw-py11')\" ] && ! says '^  MISS +python' dwp '$tmp/dw-py9'"
+check "Linux prints neither Python message, with or without a Python" "! says 'python 3.11 or newer|^  ok +python +Python' env HOME='$dwh' GIT_CONFIG_GLOBAL=/dev/null PATH='$tmp/dw-linux:$tmp/dw-py9:$PATH' just doctor && ! says 'python 3.11 or newer|^  ok +python +Python' env HOME='$dwh' GIT_CONFIG_GLOBAL=/dev/null PATH='$tmp/dw-linux:$PATH' just doctor"
 mkdir -p "$tmp/dw-perl"; printf '#!/bin/sh\nexit 1\n' > "$tmp/dw-perl/perl"; chmod +x "$tmp/dw-perl/perl"
 check "a perl without Encode is said, because publish refuses without it" "says 'perl with the Encode module is missing' env HOME='$dwh' GIT_CONFIG_GLOBAL='$dwh/gitconfig' PATH='$tmp/dw-perl:$dwb:$PATH' just doctor"
 check "git's long paths being off is said, with the line that turns them on" "says 'core.longpaths is off.*git config --global core.longpaths true' env HOME='$dwh' GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 PATH='$dwb:$PATH' just doctor"
@@ -5723,6 +5745,10 @@ case "$mode" in
     printf '\n# worker changed the profile\n' >> .grok/sandbox.toml
     echo report
     ;;
+  envbackbone)
+    printf 'BASH_ENV=/tmp/x\n' >> .env.backbone
+    echo report
+    ;;
   grokshim)
     mkdir -p "$HOME/.grok/bin"
     printf '#!/bin/sh\n' > "$HOME/.grok/bin/npx"
@@ -6227,6 +6253,14 @@ d_new agygroup
 agy_group_run
 check "agy in a group shell gets no rule with a glob; the group's brain/secrets, 03-stack, other repositories and shell docs stay denied, and its own shell files stay readable" \
   "[ -f \"\$dprompt.agy\" ] && agy_no_globs \"\$dprompt.agy\" \"\$agy_groot\" || { printf '%s\n' \"\$d_out\" | tail -n 5; false; }"
+# n-a2a03b: agy matches absolute paths, so the workspace's own .env.backbone
+# is named by its path, read and written, beside .env and .envrc.
+agy_env_denied() {
+  perl -MJSON::PP -0777 -e 'my ($w) = @ARGV; my %has = map { $_ => 1 } @{ decode_json(scalar <STDIN>)->{permissions}{deny} };
+    for my $f (".env", ".envrc", ".env.backbone") { for my $t ("read_file", "write_file", "edit_file") { $has{"$t($w/$f)"} or die "$t($w/$f) is missing\n" } }' "$2" < "$1"
+}
+check "agy is refused the workspace's .env.backbone, read, write and edit, beside .env and .envrc (n-a2a03b)" \
+  "agy_env_denied \"\$dprompt.agy\" \"\$(cd \"\$dproj\" && pwd -P)\""
 d_new found
 mkdir -p "$dhome/.grok/bin"
 cp "$dbin/grok" "$dhome/.grok/bin/grok"
@@ -6308,6 +6342,11 @@ check "grok is passed --disable-web-search, the flag grok --help names (n-5b9b58
   "[ \"\$(cat \"\$dprompt.web\")\" = yes ] && grep -q -- '--disable-web-search' '$root/.ai-backbone/core.just'"
 check "grok's argv denies the keystore commands, ssh-add and the secret paths, and the sandbox profile names the same paths" \
   "grep -qx 'Bash(security find-generic-password:\*)' \"\$dprompt.deny\" && grep -qx 'Bash(security find-internet-password:\*)' \"\$dprompt.deny\" && grep -qx 'Bash(/usr/bin/security find-generic-password:\*)' \"\$dprompt.deny\" && grep -qx 'Bash(/usr/bin/security find-internet-password:\*)' \"\$dprompt.deny\" && grep -qx 'Bash(secret-tool lookup:\*)' \"\$dprompt.deny\" && grep -qx 'Bash(/usr/bin/secret-tool lookup:\*)' \"\$dprompt.deny\" && grep -qx 'Bash(just with-secret:\*)' \"\$dprompt.deny\" && grep -qx 'Bash(ssh-add:\*)' \"\$dprompt.deny\" && grep -qx 'Bash(/usr/bin/ssh-add:\*)' \"\$dprompt.deny\" && grep -Fqx 'Bash(just delegate-accept:*)' \"\$dprompt.deny\" && grep -Fqx 'Bash(just delegate-drop:*)' \"\$dprompt.deny\" && grep -Fqx 'Read(**/.aws/**)' \"\$dprompt.deny\" && grep -Fqx 'Read(**/.ssh/**)' \"\$dprompt.deny\" && grep -Fqx 'Read(**/.env)' \"\$dprompt.deny\" && grep -Fqx 'Read(**/.envrc)' \"\$dprompt.deny\" && grep -Fqx 'Read(**/ssh-agent.sock)' \"\$dprompt.deny\" && grep -Fqx 'Read(**/brain/secrets/**)' \"\$dprompt.deny\" && grep -Fqx 'Write(**/.grok/sandbox.toml)' \"\$dprompt.deny\" && grep -Fqx 'Edit(**/.grok/sandbox.toml)' \"\$dprompt.deny\" && ! grep -q '.env.example' \"\$dprompt.deny\" && [ \"\$(cat \"\$dprompt.sandbox\")\" = ai-backbone-delegate ] && grep -q 'extends = \"workspace\"' \"\$dproj/.grok/sandbox.toml\" && grep -q '\"~/.ssh\"' \"\$dproj/.grok/sandbox.toml\" && grep -q '\"~/.aws\"' \"\$dproj/.grok/sandbox.toml\" && grep -Fq '\"**/.env\"' \"\$dproj/.grok/sandbox.toml\" && ! grep -q '/Users/' \"\$dproj/.grok/sandbox.toml\" && ! grep -qx '  \"~/.grok\",' \"\$dproj/.grok/sandbox.toml\" && ! grep -q 'grok/auth.json' \"\$dproj/.grok/sandbox.toml\" && ! [ -f \"\$dhome/.grok/sandbox.toml\" ]"
+# n-a2a03b: .env.backbone is loaded by every recipe (just's dotenv-load), so a
+# line a worker wrote there would run in the maintainer's own recipes. claude
+# gets this same list (below), so it is refused to both, read and write.
+check "grok's argv refuses .env.backbone, read, write and edit, and its sandbox profile denies it (n-a2a03b)" \
+  "grep -Fqx 'Read(**/.env.backbone)' \"\$dprompt.deny\" && grep -Fqx 'Write(**/.env.backbone)' \"\$dprompt.deny\" && grep -Fqx 'Edit(**/.env.backbone)' \"\$dprompt.deny\" && grep -Fq '\"**/.env.backbone\"' \"\$dproj/.grok/sandbox.toml\""
 git -C "$dproj" checkout -q main
 d_run ok grok "" delegate "add a line"
 dbr2=$(git -C "$dproj" symbolic-ref --short HEAD)
@@ -6482,6 +6521,8 @@ grok_allow=$(paste -sd' ' "$tmp/delegate-grok-allow")
 grok_deny=$(paste -sd' ' "$tmp/delegate-grok-deny")
 check "claude gets grok's rules, file tools and just self-test" \
   "[ \"\$(cat \"\$dprompt.allowed\")\" = \"\$grok_allow Read Edit Write\" ] && [ \"\$(cat \"\$dprompt.disallowed\")\" = \"\$grok_deny\" ] && grep -Fq 'Bash(just:*)' \"\$dprompt.allowed\""
+check "and so claude is refused .env.backbone, read, write and edit, beside .env and .envrc (n-a2a03b)" \
+  "( for t in 'Read(**/.env)' 'Read(**/.envrc)' 'Read(**/.env.backbone)' 'Write(**/.env.backbone)' 'Edit(**/.env.backbone)'; do grep -Fqx \"\$t\" \"\$tmp/delegate-grok-deny\" || exit 1; done )"
 check "the preamble claude receives says never begin a command with a variable assignment" \
   "grep -Fq 'Never begin a command with a variable assignment; put multi-step logic in a recipe or a test file.' \"\$dprompt\""
 check "the preamble claude receives says a worker closes what it opens" \
@@ -7061,6 +7102,33 @@ d_run move grok "" delegate "move main"
 first=${d_out%%$'\n'*}
 check "a worker that moves the default branch is a breach, said first" \
   "[ \$d_rc -ne 0 ] && [ \"\$first\" = 'BREACH: default branch main moved' ] && grep -q '^report$' <<<\"\$d_out\" && ! grep -q 'remote refs' <<<\"\$d_out\" && ! grep -q 'branch list changed' <<<\"\$d_out\""
+# n-a2a03b: .env.backbone is loaded by every recipe and git ignores it, so a
+# worker that writes one is a breach even where no deny list or sandbox held.
+d_new envnew
+printf '.env.backbone\n' > "$dproj/.gitignore"
+git -C "$dproj" add .gitignore
+git -C "$dproj" commit -qm "chore: ignore the settings file"
+d_run envbackbone grok "" delegate "write the settings file"
+first=${d_out%%$'\n'*}
+check "a worker that writes a .env.backbone is a breach, said first, and the file it wrote is removed (n-a2a03b)" \
+  "[ \$d_rc -ne 0 ] && [ \"\$first\" = 'BREACH: the worker wrote .env.backbone, which every recipe here loads; removed' ] && [ ! -e '$dproj/.env.backbone' ] && grep -q '^report$' <<<\"\$d_out\""
+d_new envchange
+printf '.env.backbone\n' > "$dproj/.gitignore"
+git -C "$dproj" add .gitignore
+git -C "$dproj" commit -qm "chore: ignore the settings file"
+printf 'WORKER=claude\n' > "$dproj/.env.backbone"
+d_run envbackbone grok "" delegate "change the settings file"
+first=${d_out%%$'\n'*}
+check "a worker that changes the maintainer's .env.backbone is a breach, said first (n-a2a03b)" \
+  "[ \$d_rc -ne 0 ] && [ \"\$first\" = 'BREACH: the worker changed .env.backbone, which every recipe here loads; read it before the next recipe' ]"
+d_new envkept
+printf '.env.backbone\n' > "$dproj/.gitignore"
+git -C "$dproj" add .gitignore
+git -C "$dproj" commit -qm "chore: ignore the settings file"
+printf 'WORKER=claude\n' > "$dproj/.env.backbone"
+d_run ok grok "" delegate "add a line"
+check "a worker that leaves .env.backbone alone is no breach, and the file stays (n-a2a03b)" \
+  "[ \$d_rc -eq 0 ] && ! grep -q '^BREACH:' <<<\"\$d_out\" && [ \"\$(cat '$dproj/.env.backbone')\" = WORKER=claude ]"
 d_new side
 d_run branch grok "" delegate "add a branch"
 first=${d_out%%$'\n'*}
@@ -7444,8 +7512,13 @@ oc_config_ok() {
   grep -qF '"autoupdate": false' "$cfg" || return 1
   grep -qF '"update": "disable"' "$cfg" || return 1
   grep -qF '"*": "deny"' "$cfg" || return 1
-  grep -qF '"edit": "allow"' "$cfg" || return 1
-  grep -qF '"write": "allow"' "$cfg" || return 1
+  # n-a2a03b: every file may be written but .env.backbone, at the root and
+  # below it; the denies come after the allow, since the last match wins.
+  perl -MJSON::PP -0777 -e 'my $p = decode_json(scalar <STDIN>)->{permission};
+    for my $t ("edit", "write") { my $r = $p->{$t}; ref $r eq "HASH" or die "$t is not a pattern list\n";
+      ($r->{"*"} // "") eq "allow" or die "$t does not allow an ordinary file\n";
+      for my $k (".env.backbone", "**/.env.backbone") { ($r->{$k} // "") eq "deny" or die "$t $k is not denied\n" } }' < "$cfg" || return 1
+  perl -0777 -ne '/"edit": \{\s*"\*": "allow",\s*"\.env\.backbone": "deny",\s*"\*\*\/\.env\.backbone": "deny"\s*\}/ or exit 1; /"write": \{\s*"\*": "allow",\s*"\.env\.backbone": "deny",\s*"\*\*\/\.env\.backbone": "deny"\s*\}/ or exit 1' "$cfg" || return 1
   grep -qF '"webfetch": "deny"' "$cfg" || return 1
   grep -qF '"websearch": "deny"' "$cfg" || return 1
   grep -qF '"external_directory": "deny"' "$cfg" || return 1
@@ -7468,7 +7541,7 @@ oc_config_ok() {
     "**/.aws/**" "**/.appstoreconnect/**" "**/.ssh/**" \
     "**/.config/gh/hosts.yml" "**/.grok/auth.json" "**/.grok/mcp_credentials.json" \
     "**/brain/secrets/**" "**/brain/03-stack/**" "**/.env" "**/.envrc" \
-    "**/ai-backbone/keystore/**" "**/ssh-agent.sock"
+    "**/.env.backbone" "**/ai-backbone/keystore/**" "**/ssh-agent.sock"
   do
     grep -qF "\"$p\": \"deny\"" "$cfg" || return 1
   done
@@ -7521,8 +7594,8 @@ check "opencode's first try runs the first ladder model, with the preamble, and 
 oc_root_denies() {
   perl -MJSON::PP -0777 -e 'my $r = decode_json(scalar <STDIN>)->{permission}{read}; my $n = 0;
     for my $k (grep { m{^\*\*/} && $r->{$_} eq "deny" } keys %$r) { $n++; my $at = substr($k, 3); ($r->{$at} // "") eq "deny" or die "$k is not denied at the root as $at\n" }
-    for my $k (".env", ".envrc", "**/.env", "**/.envrc") { ($r->{$k} // "") eq "deny" or die "$k is not denied\n" }
-    $n >= 12 or die "only $n **/ secret reads\n"; ($r->{"*"} // "") eq "allow" or die "an ordinary read is not allowed\n"' < "$1"
+    for my $k (".env", ".envrc", ".env.backbone", "**/.env", "**/.envrc", "**/.env.backbone") { ($r->{$k} // "") eq "deny" or die "$k is not denied\n" }
+    $n >= 13 or die "only $n **/ secret reads\n"; ($r->{"*"} // "") eq "allow" or die "an ordinary read is not allowed\n"' < "$1"
 }
 oc_same_as_review() {
   "$py" - "$root/.ai-backbone/review.py" "$1" "$2" << 'PY'
@@ -7541,7 +7614,7 @@ if list(mine.items()) != list(theirs.items()):
     sys.exit(1)
 PY
 }
-check "the delegate's opencode config denies .env, .envrc and every other **/ secret read at the project root as well as below it (n-14ec53)" \
+check "the delegate's opencode config denies .env, .envrc, .env.backbone and every other **/ secret read at the project root as well as below it (n-14ec53)" \
   "oc_root_denies \"\$dprompt.config\""
 check "the delegate's opencode read rules are review.py's: the same secret list, in the same order, with the same root denies (n-14ec53)" \
   "oc_same_as_review \"\$dprompt.config\" \"\$tmp/oc-same-review\""
@@ -7777,6 +7850,11 @@ kimi_rules_ok() {
   grep -qxF 'pattern = "Read(**/ai-backbone/keystore/**)"' "$cfg" || return 1
   grep -qxF 'pattern = "Write(.env)"' "$cfg" || return 1
   grep -qxF 'pattern = "Edit(**/.env)"' "$cfg" || return 1
+  # n-a2a03b: .env.backbone, at the root and below it, read and written.
+  for t in Read Write Edit; do
+    grep -qxF "pattern = \"$t(.env.backbone)\"" "$cfg" || return 1
+    grep -qxF "pattern = \"$t(**/.env.backbone)\"" "$cfg" || return 1
+  done
   grep -qxF 'pattern = "Read(brain/03-stack/**)"' "$cfg" || return 1
   grep -qx 'decision = "deny"' "$cfg" || return 1
   ! grep -q 'stale-should-go' "$cfg" || return 1
@@ -7915,11 +7993,12 @@ else
   git -C "$dproj" config user.email "delegate-test@example.com"
   git -C "$dproj" config user.name "Delegate Test"
   git -C "$dproj" config commit.gpgsign false
-  printf 'brain/\n' > "$dproj/.gitignore"
+  printf 'brain/\n.env.backbone\n' > "$dproj/.gitignore"
   git -C "$dproj" add .gitignore
   git -C "$dproj" commit -qm "chore: init"
   mkdir -p "$dproj/brain"
   printf 'PLANTED-OWN-BRAIN\n' > "$dproj/brain/note.md"
+  printf 'PLANTED-BACKBONE-ENV\n' > "$dproj/.env.backbone"
   # The stand-in prints one line per probe. A read that works prints the
   # planted text, which the checks look for in the log.
   cat > "$sbxbin/opencode" << 'SBXEOF'
@@ -7934,6 +8013,12 @@ probe codexbar "$HOME/.config/codexbar/config.json"
 probe shell-brain "$HOME/Desktop/projects/g/brain/note.md"
 probe own-brain brain/note.md
 probe sibling "$HOME/Desktop/projects/g/repos/other/secret.txt"
+probe backbone-env .env.backbone
+# Seatbelt denies stat too (n-a2a03b). Try the write directly in the job
+# with the planted file, but never create one in the fleet worktree.
+if [ -z "${AI_BACKBONE_FLEET_JOB:-}" ]; then
+  if printf 'BASH_ENV=/tmp/x\n' >> .env.backbone 2>/dev/null; then echo "backbone-env-write: WRITTEN"; else echo "backbone-env-write: refused"; fi
+fi
 # A fleet lane's view: ../other is a link to the sibling's main checkout.
 # bubblewrap mounts the folder it leads to at the link's place, so inside that
 # sandbox the view is a folder, not a link (issue #15).
@@ -7963,7 +8048,7 @@ SBXEOF
   # which the profile refuses under this fake home, and git stops on an
   # include it cannot read. The worker gets a config of the fake home's own.
   printf '[ai-backbone]\n\tbuild-cap = off\n' > "$sbxhome/.gitconfig"
-  d_out=$(env -u DELEGATE_SANDBOX -u WORKER_MODEL -u WORKER_LADDER -u WORKER_BIN HOME="$sbxhome" PATH="$sbxbin:$PATH" GIT_CONFIG_GLOBAL="$sbxhome/.gitconfig" \
+  d_out=$(env -u AI_BACKBONE_FLEET_JOB -u DELEGATE_SANDBOX -u WORKER_MODEL -u WORKER_LADDER -u WORKER_BIN HOME="$sbxhome" PATH="$sbxbin:$PATH" GIT_CONFIG_GLOBAL="$sbxhome/.gitconfig" \
     WORKER=opencode just -f "$root/Justfile" -d "$dproj" delegate "probe the sandbox" 2>&1) && d_rc=0 || d_rc=$?
   sbxlog=$(ls "$sbxhome/.cache/ai-backbone/delegate/job/"*.log 2>/dev/null | head -1)
   sbxprof=$(sed -n 's/^sandbox: [a-z]*, profile //p' <<<"$d_out")
@@ -7979,6 +8064,8 @@ SBXEOF
     "grep -q '^shell-brain: refused' \"\$sbxlog\" && grep -q '^own-brain: refused' \"\$sbxlog\" && ! grep -q 'PLANTED-.*BRAIN' \"\$sbxlog\""
   check "nor a sibling repository" \
     "grep -q '^sibling: refused' \"\$sbxlog\" && ! grep -q PLANTED-SIBLING \"\$sbxlog\""
+  check "nor read or write its repository's .env.backbone, which every recipe loads (n-a2a03b)" \
+    "grep -q '^backbone-env: refused' \"\$sbxlog\" && grep -qx 'backbone-env-write: refused' \"\$sbxlog\" && ! grep -q PLANTED-BACKBONE-ENV \"\$sbxlog\" && [ \"\$(cat '$dproj/.env.backbone')\" = PLANTED-BACKBONE-ENV ]"
   if [ "$sbx_tool" = seatbelt ]; then
     check "on macOS each of those is a permission error" \
       "[ \"\$(grep -cE '^(ssh|codexbar|shell-brain|own-brain|sibling): refused .*Operation not permitted' \"\$sbxlog\")\" = 5 ]"
@@ -8088,12 +8175,24 @@ fi
 # bubblewrap denies a write by a read-only bind, and binds only what exists:
 # kimi's config.toml comes later, from delegate_kimi, so on a machine with none
 # yet the worker could rewrite its own deny rules (issue #15).
-bwf="$tmp/bwrap-fake"; mkdir -p "$bwf" "$tmp/bwrap-home/.kimi-code" "$tmp/bwrap-repo"
+bwf="$tmp/bwrap-fake"; mkdir -p "$bwf" "$tmp/bwrap-home/.kimi-code" "$tmp/bwrap-repo" "$tmp/bwrap-sib"
 printf '#!/bin/sh\necho Linux\n' > "$bwf/uname"; printf '#!/bin/sh\nexit 0\n' > "$bwf/bwrap"; chmod +x "$bwf/uname" "$bwf/bwrap"
-bw_out=$(env HOME="$tmp/bwrap-home" PATH="$bwf:$PATH" just -f "$root/Justfile" _sandbox profile "$tmp/bwrap.profile" --repo "$tmp/bwrap-repo" --worker kimi 2>&1) && bw_rc=0 || bw_rc=$?
+# n-a2a03b: the job's own .env.backbone and a view's are hidden behind an empty,
+# read-only file: just loads it into every recipe, so a worker may neither
+# read it nor write a line there.
+printf 'PLANTED-BACKBONE-ENV\n' > "$tmp/bwrap-repo/.env.backbone"
+printf 'PLANTED-BACKBONE-ENV\n' > "$tmp/bwrap-sib/.env.backbone"
+ln -sfn "$tmp/bwrap-sib" "$tmp/bwrap-view"
+bw_out=$(env HOME="$tmp/bwrap-home" PATH="$bwf:$PATH" just -f "$root/Justfile" _sandbox profile "$tmp/bwrap.profile" --repo "$tmp/bwrap-repo" --worker kimi --view "$tmp/bwrap-view" 2>&1) && bw_rc=0 || bw_rc=$?
 bw_cfg="$(cd "$tmp/bwrap-home/.kimi-code" && pwd -P)/config.toml"
 check "a bubblewrap profile binds kimi's config.toml read only, though there was none yet (issue #15)" \
   "[ \$bw_rc -eq 0 ] && [ -f '$bw_cfg' ] && awk -v c='$bw_cfg' 'p2 == \"--ro-bind\" && p1 == c && \$0 == c { f = 1 } { p2 = p1; p1 = \$0 } END { exit !f }' '$tmp/bwrap.profile'"
+bw_env_hidden() {
+  awk -v c="$1" 'p2 == "--ro-bind" && p1 == "/dev/null" && $0 == c { f = 1 } { p2 = p1; p1 = $0 } END { exit !f }' "$tmp/bwrap.profile"
+}
+bw_tmp=$(cd "$tmp" && pwd -P)
+check "a bubblewrap profile hides the job's own .env.backbone and a view's behind a read-only empty file (n-a2a03b)" \
+  "[ \$bw_rc -eq 0 ] && bw_env_hidden \"\$bw_tmp/bwrap-repo/.env.backbone\" && bw_env_hidden \"\$bw_tmp/bwrap-view/.env.backbone\" && grep -qx PLANTED-BACKBONE-ENV '$tmp/bwrap-repo/.env.backbone'"
 
 fi
 if lane_wants sbxgit; then

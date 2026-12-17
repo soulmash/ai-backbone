@@ -57,8 +57,8 @@ FALLBACK_BINS = {
 SECRET_READS = (
     "**/.aws/**", "**/.appstoreconnect/**", "**/.ssh/**", "**/.config/gh/hosts.yml",
     "**/.grok/auth.json", "**/.grok/mcp_credentials.json", "**/brain/secrets/**",
-    "**/brain/03-stack/**", "**/.env", "**/.envrc", "**/ai-backbone/keystore/**",
-    "**/ssh-agent.sock",
+    "**/brain/03-stack/**", "**/.env", "**/.envrc", "**/.env.backbone",
+    "**/ai-backbone/keystore/**", "**/ssh-agent.sock",
 )
 
 LENS_TEXT = {

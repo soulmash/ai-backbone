@@ -486,6 +486,8 @@ doctor:
     check prek     "uv tool install prek"                                         || missing=1
     # RustSec's own reader (n-2ed2cf). The pin is the cargo-audit row.
     check cargo-audit "cargo install cargo-audit --version 0.23.0 --locked"      || missing=1
+    bwrap_problem=$(just _sandbox bwrap-problem)
+    if [ -n "$bwrap_problem" ]; then echo "  warn  $bwrap_problem"; fi
     # Spec 045: the same pinned package says whether its Chromium is installed.
     if just _browser executable >/dev/null 2>&1; then
       echo "  ok    Chromium (Playwright)"
@@ -4423,6 +4425,18 @@ _sandbox *args:
     [ $# -gt 0 ] && shift
     case "$cmd" in
       tool) tool ;;
+      bwrap-problem)
+        if [ "$(tool)" = bwrap ] && ! bwrap --ro-bind / / true >/dev/null 2>&1; then
+          if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
+            echo 'AppArmor (kernel.apparmor_restrict_unprivileged_userns=1) blocks bubblewrap user namespaces.' \
+              'In /etc/apparmor.d/bwrap, put abi <abi/4.0>, and include <tunables/global> on separate lines, followed by' \
+              'profile bwrap /usr/bin/bwrap flags=(unconfined) { userns, include if exists <local/bwrap> }' \
+              'with the two rules on separate lines. Load it with sudo apparmor_parser -r /etc/apparmor.d/bwrap'
+          else
+            echo 'bubblewrap could not start a sandbox (bwrap --ro-bind / / true failed)'
+          fi
+        fi
+        ;;
       profile)
         [ $# -ge 1 ] || die "_sandbox profile <out> --repo <dir> ..."
         out=$1; shift
@@ -4434,7 +4448,7 @@ _sandbox *args:
           *) die "no operating-system sandbox here: macOS needs /usr/bin/sandbox-exec, Linux needs bubblewrap (bwrap). Install it, or set DELEGATE_SANDBOX=off to run this worker unsandboxed" ;;
         esac
         ;;
-      *) die "_sandbox tool | profile <out> --repo <dir> ..." ;;
+      *) die "_sandbox tool | bwrap-problem | profile <out> --repo <dir> ..." ;;
     esac
 
 # The TCP listeners on this machine, one per line as "<pid> <command> <port>".

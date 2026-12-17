@@ -206,6 +206,13 @@ says() { local pat=$1; shift; local out; out=$( "$@" 2>&1 ); printf '%s\n' "$out
 # with something missing, and failing the suite for it teaches nobody anything.
 repo_doctor() { just doctor 2>&1 | sed -n '/^Repo:/,/^$/p'; }
 
+skip_bwrap_checks() {
+  local problem
+  problem=$(just -f "$root/Justfile" _sandbox bwrap-problem) || return 1
+  [ -n "$problem" ] || return 1
+  printf '  skipped: %s\n' "$problem"
+}
+
 # An unset lane runs every section. A section that needs files another section
 # built stays in that section's lane.
 lane_wants() {
@@ -214,7 +221,7 @@ lane_wants() {
     all) return 0 ;;
     rest)
       case "$id" in
-        suite|project|budget|save|clone|local|stable|session|radar|lint|plain|checks|build|flutter|ideas|notes|b27|b28|walk|fleet|fleetdisk|ports|panel|clash|profile|leaks|clean|inbox|recall|doctorwin|case) return 0 ;;
+        suite|project|budget|save|clone|local|stable|session|radar|lint|plain|checks|build|flutter|ideas|notes|b27|b28|walk|fleet|fleetdisk|ports|panel|clash|profile|leaks|clean|inbox|recall|doctorwin|bwrap|case) return 0 ;;
       esac
       return 1 ;;
     delegate) [ "$id" = delegate ] || [ "$id" = sccache ] || [ "$id" = sbxgit ] || [ "$id" = slots ]; return ;;
@@ -230,6 +237,7 @@ lane_wants() {
     gate) [ "$id" = gate ]; return ;;
     local) [ "$id" = local ]; return ;;
     doctorwin) [ "$id" = doctorwin ]; return ;;
+    bwrap) [ "$id" = bwrap ]; return ;;
     setup) [ "$id" = setup ]; return ;;
     walk) [ "$id" = walk ]; return ;;
     review) [ "$id" = review ]; return ;;
@@ -4482,6 +4490,24 @@ check "the backbone's name check knows a shell's repositories, not the shell" "n
 # tagged, and carried to GitHub with the backup. A throwaway project; the
 # commits planted below skip the hooks, the release commit does not.
 fi
+if lane_wants bwrap; then
+section "bubblewrap user namespace probe (n-e12c25)"
+bw_probe_bin="$tmp/bwrap-probe-bin"; mkdir -p "$bw_probe_bin"
+printf '#!/bin/sh\necho Linux\n' > "$bw_probe_bin/uname"
+printf '#!/bin/sh\n[ "$*" = "-n kernel.apparmor_restrict_unprivileged_userns" ] && echo "$BW_RESTRICT"\n' > "$bw_probe_bin/sysctl"
+printf '#!/bin/sh\n[ "$*" = "--ro-bind / / true" ] && [ "$BW_PROBE_OK" = 1 ]\n' > "$bw_probe_bin/bwrap"
+chmod +x "$bw_probe_bin"/*
+bw_doctor() { PATH="$bw_probe_bin:$PATH" just -f "$root/Justfile" doctor; }
+bw_skip() { PATH="$bw_probe_bin:$PATH" skip_bwrap_checks; }
+check "doctor names the AppArmor restriction and the profile fix on one line" \
+  "BW_RESTRICT=1 BW_PROBE_OK=0 says '^  warn  AppArmor .*kernel.apparmor_restrict_unprivileged_userns=1.*abi <abi/4.0>,.*include <tunables/global>.*flags=\(unconfined\).*userns, include if exists <local/bwrap>.*sudo apparmor_parser -r /etc/apparmor.d/bwrap$' bw_doctor"
+check "the sandbox checks skip with the AppArmor reason" \
+  "BW_RESTRICT=1 BW_PROBE_OK=0 says '^  skipped: AppArmor .*blocks bubblewrap user namespaces' bw_skip"
+check "a working bubblewrap probe does not warn or skip with the restriction on" \
+  "! BW_RESTRICT=1 BW_PROBE_OK=1 says '^  warn  .*bubblewrap' bw_doctor && ! BW_RESTRICT=1 BW_PROBE_OK=1 bw_skip"
+check "a failed probe with the restriction off skips without naming AppArmor" \
+  "BW_RESTRICT=0 BW_PROBE_OK=0 says '^  skipped: bubblewrap could not start a sandbox' bw_skip"
+fi
 if lane_wants doctorwin; then
 section "doctor and setup.sh in Git Bash on Windows (spec 055)"
 # Git Bash says MINGW64_NT from `uname -s`; a stand-in says it here. The PATH
@@ -8082,7 +8108,7 @@ if [ "$sbx_tool" = none ]; then
   d_out=$(env -u DELEGATE_SANDBOX HOME="$dhome" PATH="$dbin:$PATH" WORKER=opencode just -f "$root/Justfile" -d "$dproj" delegate "x" 2>&1) && d_rc=0 || d_rc=$?
   check "with no sandbox tool, opencode refuses instead of running unsandboxed" \
     "[ \$d_rc -ne 0 ] && grep -q 'has no operating-system sandbox' <<<\"\$d_out\" && [ -z \"\$(git -C \"\$dproj\" branch --list 'delegate/*')\" ]"
-else
+elif ! skip_bwrap_checks; then
   sbxhome="$tmp/sbx-home"
   sbxbin="$tmp/sbx-bin"
   rm -rf "$sbxhome" "$sbxbin"
@@ -8373,7 +8399,7 @@ install_audit_standin
 scc_tool=$(just -f "$root/Justfile" _sandbox tool)
 if [ "$scc_tool" = none ]; then
   echo "  skipped: the sandbox checks need macOS sandbox-exec or Linux bubblewrap, and this machine has neither"
-else
+elif ! skip_bwrap_checks; then
   scc="$tmp/scc"; scc_home="$scc/home"; scc_bin="$scc/bin"
   rm -rf "$scc"; mkdir -p "$scc_home" "$scc_bin"
   printf '[ai-backbone]\n\tbuild-cap = off\n' > "$scc_home/.gitconfig"
@@ -8550,7 +8576,7 @@ rm -f "$sl_home/.bashrc"
 # The kernel's sandbox lets a worker's build take a slot it can read but not write.
 if [ "$(just -f "$root/Justfile" _sandbox tool)" = none ]; then
   echo "  skipped: the sandbox check needs macOS sandbox-exec or Linux bubblewrap"
-else
+elif ! skip_bwrap_checks; then
   sl_new boxed
   sl_env env -u DELEGATE_SANDBOX -u SL_OUT WORKER=opencode just -f "$root/Justfile" -d "$sl_home/boxed" delegate "BUILD boxed" > "$sl/boxed.out" 2>&1; sl_rc=$?
   out=$(cat "$sl/boxed.out")

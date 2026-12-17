@@ -46,7 +46,7 @@ printf '#!/bin/sh\nexit 0\n' > "$fd/devbin/adb"
 chmod +x "$fd/devbin/"* "$fd/delegate"
 echo 500 > "$fd/free"
 fdt() { env FLEET_HOME="$fd/home" FLEET_CONF="$fd/fleet.conf" FLEET_DELEGATE="$fd/delegate" FLEET_SAMPLER="$fd/devbin/sampler" \
-  FLEET_SIZER="$fd/devbin/sizer" FLEET_WAIT_POLL_SEC=0.2 FLEET_QUIET=1 FD="$fd" PATH="$fd/devbin:$PATH" bash "$fleet_sh" "$@"; }
+  FLEET_SIZER="$fd/devbin/sizer" FLEET_QUIET=1 FD="$fd" PATH="$fd/devbin:$PATH" bash "$fleet_sh" "$@"; }
 fd_repo() {  # folder, cargo|plain
   git init -q -b main "$1"
   ( cd "$1" && printf 'target/\n' > .gitignore && echo hi > README.md \
@@ -67,7 +67,19 @@ fd_lane() {  # job repo started-seconds-ago [worktree KB]: a stand-in running la
   printf 'pid=%s\npool=alpha\nrepo=%s\nstarted=%s\n' "$!" "$2" "$(( $(date +%s) - $3 ))" > "$fd/home/run/alpha--$1"
   if [ -n "${4:-}" ]; then mkdir -p "$2/.cache-wt/fleet-$1/target"; echo "$4" > "$2/.cache-wt/fleet-$1/target/.kb"; fi
 }
-fd_wait_started() { local i=0; while [ ! -f "$fd/home/run/alpha--$1" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done; fdt wait "alpha--$1" > /dev/null; }
+fd_wait_done() {
+  local name=$1 repo=$2 deadline=$((SECONDS + 60)) log="$fd/logs/alpha--$1.log"
+  # A PID record shows a launch. Wait for success and for the worktree to go,
+  # which happens after the build peak is recorded.
+  until grep -q 'LANE DONE' "$log" 2>/dev/null && [ ! -d "$repo/.cache-wt/fleet-$name" ]; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "Timed out waiting for alpha--$name to finish"
+      tail -8 "$log"
+      return 1
+    fi
+    sleep 0.1
+  done
+}
 
 # 1. The peak: a lane's end measures its worktree's target/ and keeps the largest seen.
 d="$fd/home/jobs/started/$(date +%F)"; mkdir -p "$d"
@@ -106,9 +118,9 @@ check "just fleet shows the reserved figure beside the free one" "grep -q 'disk 
 check "the panel's limits carry it too" "grep -q '\"disk_reserved_gb\": 110' '$fd/panel.json'"
 
 # 3. A repository with no peak starts as today, at the same 120 GB.
-fd_queue plain-a "$rp"; fdt dispatch; fd_wait_started plain-a
+fd_queue plain-a "$rp"; fdt dispatch
 check "a repository with no recorded peak starts as before, beside the waiting job" \
-  "[ ! -f '$fd/home/jobs/alpha/plain-a.job' ] && grep -q ACCEPTED '$fd/logs/alpha--plain-a.log' && [ -f '$fd/home/jobs/alpha/rust-c.job' ]"
+  "fd_wait_done plain-a '$rp' && [ ! -f '$fd/home/jobs/alpha/plain-a.job' ] && grep -q ACCEPTED '$fd/logs/alpha--plain-a.log' && [ -f '$fd/home/jobs/alpha/rust-c.job' ]"
 
 # 4. A lane whose worktree is gone counts nothing: 180 - 55 - 0 - 60 = 65, at or above 60.
 echo 180 > "$fd/free"; fdt monitor; fdt dispatch
@@ -123,13 +135,13 @@ check "a lane that ended counts nothing" "[ \"\$(fdt _reserved)\" = $((55 * GB))
 # 5. 250 GB free: 250 - 110 - 60 = 80, so the job starts.
 mkdir -p "$rr/.cache-wt/fleet-r2/target"; echo $((5 * GB)) > "$rr/.cache-wt/fleet-r2/target/.kb"
 echo 250 > "$fd/free"; fdt monitor; echo $GB > "$fd/build-kb"
-fdt dispatch; fd_wait_started rust-c
+fdt dispatch
 check "at 250 GB free the same job starts" \
-  "[ ! -f '$fd/home/jobs/alpha/rust-c.job' ] && [ \"\$(fd_count 'DISPATCH alpha -> rust')\" = 1 ] && grep -q ACCEPTED '$fd/logs/alpha--rust-c.log'"
+  "fd_wait_done rust-c '$rr' && [ ! -f '$fd/home/jobs/alpha/rust-c.job' ] && [ \"\$(fd_count 'DISPATCH alpha -> rust')\" = 1 ] && grep -q ACCEPTED '$fd/logs/alpha--rust-c.log'"
 check "its 1 GB build left the 60 GB peak as it was" "[ \"\$(fd_peak)\" = $((60 * GB)) ]"
 sed -i.bak 's/^DISK_MIN_GB=60$/DISK_MIN_GB=0/' "$fd/fleet.conf"
-echo 100 > "$fd/free"; fdt monitor; fd_queue rust-d "$rr"; fdt dispatch; fd_wait_started rust-d
-check "DISK_MIN_GB=0 turns the reservation off with the floor" "[ ! -f '$fd/home/jobs/alpha/rust-d.job' ]"
+echo 100 > "$fd/free"; fdt monitor; fd_queue rust-d "$rr"; fdt dispatch
+check "DISK_MIN_GB=0 turns the reservation off with the floor" "fd_wait_done rust-d '$rr' && [ ! -f '$fd/home/jobs/alpha/rust-d.job' ]"
 sed -i.bak 's/^DISK_MIN_GB=0$/DISK_MIN_GB=60/' "$fd/fleet.conf"
 
 # 6. [fleet] build_dirs names another stack's folders, in place of target/.

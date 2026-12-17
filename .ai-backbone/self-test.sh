@@ -9666,21 +9666,33 @@ if command -v lsof >/dev/null 2>&1; then
     "[ -s '$wk/port' ] && grep -q 'walk lock: closed' '$wk/serve.out' && ! lsof -nP -iTCP:\"\$(cat '$wk/port')\" -sTCP:LISTEN"
   # The delegate report names what still listens inside the job's repository.
   mkdir -p "$wk/inside" "$wk/outside"
-  wport=$("$py" -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-  ( cd "$wk/inside" && exec "$py" -m http.server --bind 127.0.0.1 "$wport" >/dev/null 2>&1 ) &
+  # Let the server bind a free port and report it after it starts listening.
+  ( cd "$wk/inside" && exec "$py" -I - > "$wk/server.port" 2> "$wk/server.err" <<'PY'
+from http.server import HTTPServer, SimpleHTTPRequestHandler
+
+with HTTPServer(("127.0.0.1", 0), SimpleHTTPRequestHandler) as server:
+    print(server.server_port, flush=True)
+    server.serve_forever()
+PY
+  ) &
   walk_srv=$!
-  # Wait until _listeners itself names the server, not only until the port listens: one
-  # snapshot on a busy macOS runner once came back without it (issue #15). On a failure
-  # the check shows both lists, not an earlier check's output.
+  # Retry the listing too: one snapshot on a busy macOS runner missed the listener.
   walk_named() {
+    IFS= read -r wport 2>/dev/null < "$wk/server.port" || return 1
     just -f "$root/Justfile" _listeners "$wk/inside" > "$wk/inside.out" 2>&1
     grep -qE "^$walk_srv [^ ]+ $wport\$" "$wk/inside.out"
   }
-  i=0; while ! walk_named && [ $i -lt 100 ]; do sleep 0.2; i=$((i+1)); done
+  wport=""
+  : > "$wk/inside.out"
+  walk_deadline=$((SECONDS + 60))
+  until walk_named; do
+    if [ "$SECONDS" -ge "$walk_deadline" ] || ! kill -0 "$walk_srv" 2>/dev/null; then break; fi
+    sleep 0.2
+  done
   just -f "$root/Justfile" _listeners "$wk/outside" > "$wk/outside.out" 2>&1
   suite_stop "$walk_srv"
   check "the listeners inside a folder are named with their port, and only those" \
-    "{ grep -qE '^$walk_srv [^ ]+ $wport\$' '$wk/inside.out' && ! grep -q ' $wport\$' '$wk/outside.out'; } || { echo 'server $walk_srv on $wport; inside:'; cat '$wk/inside.out'; echo 'outside:'; cat '$wk/outside.out'; false; }"
+    "{ grep -qE '^$walk_srv [^ ]+ $wport\$' '$wk/inside.out' && ! grep -q ' $wport\$' '$wk/outside.out'; } || { echo 'server $walk_srv on ${wport:-no port}; inside:'; cat '$wk/server.err' '$wk/inside.out'; echo 'outside:'; cat '$wk/outside.out'; false; }"
   check "the delegate report names what is left listening in the repository" \
     "grep -q 'left listening: \$lp \$lc \$lport' '$root/.ai-backbone/core.just'"
 else

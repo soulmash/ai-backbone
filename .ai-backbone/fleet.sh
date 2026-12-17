@@ -107,6 +107,12 @@ blank() { [ -z "$(printf '%s' "$1" | tr -d ' \t')" ]; }
 mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0; }
 
 # ── lanes on record: run/<job> holds pid=, pool=, repo=, started= ──
+record_lane() {  # job, pid, pool, repository
+  local run="$FLEET_HOME/run" draft="$FLEET_HOME/run/.$1.$$"
+  # Readers can see the previous record while the lane writes the new one.
+  printf 'pid=%s\npool=%s\nrepo=%s\nstarted=%s\n' "$2" "$3" "$4" "$(date +%s)" > "$draft" &&
+    mv -f "$draft" "$run/$1"
+}
 gitbash() { case "$(os)" in MINGW*|MSYS*) return 0 ;; esac; return 1; }
 alive_lane() {  # the PID is alive and is a fleet lane, so a reused PID is not counted
   local c; kill -0 "$1" 2>/dev/null || return 1
@@ -787,7 +793,7 @@ lane() {
   LOG=$LOG_DIR/$job.log
   trap 'exit 143' TERM; trap 'exit 130' INT
   trap lane_end EXIT
-  { echo "pid=$$"; echo "pool=$pool"; echo "repo=$(field "$jf" repo)"; echo "started=$(date +%s)"; } > "$FLEET_HOME/run/$job"
+  record_lane "$job" "$$" "$pool" "$(field "$jf" repo)"
   repo=$(expand_path "$(field "$jf" repo)"); mode=$(field "$jf" mode); gate=$(field "$jf" gate); mode=${mode:-merge}
   if blank "$gate"; then event "REFUSED: empty gate= (a job without a gate would merge work nobody tested)"; exit 2; fi
   [ -d "$repo" ] && repo=$(cd "$repo" && pwd -P)
@@ -796,7 +802,7 @@ lane() {
   worker=$(pool_var WORKER "$pool")
   [ -n "$worker" ] || { event "REFUSED: pool $pool has no WORKER_$pool"; exit 2; }
   hold_awake
-  { echo "pid=$$"; echo "pool=$pool"; echo "repo=$repo"; echo "started=$(date +%s)"; } > "$FLEET_HOME/run/$job"
+  record_lane "$job" "$$" "$pool" "$repo"
   taskf=${jf%.job}.task; [ -f "$taskf" ] || body "$jf" > "$taskf"
   MAIN=$(main_of "$repo")
   shell=$(shell_of "$repo"); proj=""; swt=""
@@ -1118,7 +1124,7 @@ start_job() {  # pool, queued file, repository
   FLEET_HOME=$FLEET_HOME FLEET_CONF=$FLEET_CONF nohup bash "$FLEET_HOME/bin/fleet.sh" lane "$dst" < /dev/null > /dev/null 2>&1 &
   pid=$!
   # On record before the next slot is counted, so one pass never starts past the cap.
-  { echo "pid=$pid"; echo "pool=$pool"; echo "repo=$3"; echo "started=$(date +%s)"; } > "$FLEET_HOME/run/$pool--$nm"
+  record_lane "$pool--$nm" "$pid" "$pool" "$3"
   touch "$FLEET_HOME/.last-start"
   job="$pool--$nm"; event "DISPATCH $pool -> $(basename "$3") ($(pool_var WORKER "$pool"), ${mode:-merge})"; job=""
   # give the lane a moment to show as a lane, so the count above sees it

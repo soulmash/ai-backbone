@@ -486,6 +486,8 @@ doctor:
     check prek     "uv tool install prek"                                         || missing=1
     # RustSec's own reader (n-2ed2cf). The pin is the cargo-audit row.
     check cargo-audit "cargo install cargo-audit --version 0.23.0 --locked"      || missing=1
+    bwrap_problem=$(just _sandbox bwrap-problem)
+    if [ -n "$bwrap_problem" ]; then echo "  warn  $bwrap_problem"; fi
     # Spec 045: the same pinned package says whether its Chromium is installed.
     if just _browser executable >/dev/null 2>&1; then
       echo "  ok    Chromium (Playwright)"
@@ -1164,12 +1166,21 @@ sync-rules:
 tools-update:
     #!/usr/bin/env bash
     set -uo pipefail
+    upgrade_uv_tool() {
+      local package="$1" output
+      output=$(uv tool upgrade "$package" 2>&1)
+      # uv keeps exact install pins and tells us when to replace them.
+      case "$output" in
+        *"installed with an exact version pin"*) uv tool install "${package}@latest" 2>&1 | tail -1 ;;
+        *) printf '%s\n' "$output" | tail -1 ;;
+      esac
+    }
     if command -v uv >/dev/null 2>&1; then
-      uv tool upgrade prek 2>&1 | tail -1
-      uv tool upgrade graphifyy 2>&1 | tail -1
+      upgrade_uv_tool prek
+      upgrade_uv_tool graphifyy
       # On Linux just came through uv (setup.sh: rust-just) and brew is not there
-      # to move it; a pinned install stays pinned, which is uv's rule.
-      case "$(uv tool list 2>/dev/null)" in *rust-just*) uv tool upgrade rust-just 2>&1 | tail -1 ;; esac
+      # to move it.
+      case "$(uv tool list 2>/dev/null)" in *rust-just*) upgrade_uv_tool rust-just ;; esac
     else
       echo "uv missing -> curl -LsSf https://astral.sh/uv/install.sh | sh"
     fi
@@ -4334,6 +4345,18 @@ _sandbox *args:
     [ $# -gt 0 ] && shift
     case "$cmd" in
       tool) tool ;;
+      bwrap-problem)
+        if [ "$(tool)" = bwrap ] && ! bwrap --ro-bind / / true >/dev/null 2>&1; then
+          if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
+            echo 'AppArmor (kernel.apparmor_restrict_unprivileged_userns=1) blocks bubblewrap user namespaces.' \
+              'In /etc/apparmor.d/bwrap, put abi <abi/4.0>, and include <tunables/global> on separate lines, followed by' \
+              'profile bwrap /usr/bin/bwrap flags=(unconfined) { userns, include if exists <local/bwrap> }' \
+              'with the two rules on separate lines. Load it with sudo apparmor_parser -r /etc/apparmor.d/bwrap'
+          else
+            echo 'bubblewrap could not start a sandbox (bwrap --ro-bind / / true failed)'
+          fi
+        fi
+        ;;
       profile)
         [ $# -ge 1 ] || die "_sandbox profile <out> --repo <dir> ..."
         out=$1; shift
@@ -4345,7 +4368,7 @@ _sandbox *args:
           *) die "no operating-system sandbox here: macOS needs /usr/bin/sandbox-exec, Linux needs bubblewrap (bwrap). Install it, or set DELEGATE_SANDBOX=off to run this worker unsandboxed" ;;
         esac
         ;;
-      *) die "_sandbox tool | profile <out> --repo <dir> ..." ;;
+      *) die "_sandbox tool | bwrap-problem | profile <out> --repo <dir> ..." ;;
     esac
 
 # The TCP listeners on this machine, one per line as "<pid> <command> <port>".
@@ -5505,7 +5528,7 @@ save msg *paths:
     # notes, specs and docs in the shell's own, with the same message. Named
     # paths go where they are. The code first: a refused code save stops the
     # save before the shell's part, so the two never tell different stories.
-    repo_saved=""; code=$(just _code-dir)
+    repo_saved=""; group_skipped=""; code=$(just _code-dir)
     # A shell sends through publish, whose scan stands before the public remote.
     # The setting that governs it lives in what was saved: a group repository
     # publishes itself on every save only when repos/<name>/ asks for it, and
@@ -5557,6 +5580,15 @@ save msg *paths:
                           AGENTS.md CLAUDE.md GEMINI.md Justfile .gitignore docs/upstream.toml docs/rules; do
           if [ -n "$(git status --porcelain -- "$shell_path" 2>/dev/null)" ]; then paths+=("$PWD/$shell_path"); fi
         done
+        # Report shell changes outside the selected paths even when there is
+        # nothing to commit for the project. They belong to a shell save.
+        excluded=()
+        for p in ${paths[@]+"${paths[@]}"}; do excluded+=(":(top,literal,exclude)${p#"$PWD"/}"); done
+        group_skipped=$(git status --short --untracked-files=all -- . ${excluded[@]+"${excluded[@]}"})
+        if [ -n "$group_skipped" ]; then
+          echo 'Skipped shell files outside the group save scope. Use just save shell "<message>" to save them.'
+          printf '%s\n' "$group_skipped" | sed 's/^/    /'
+        fi
         if [ ${#paths[@]} -eq 0 ]; then shell_send; exit 0; fi
         rest=("${paths[@]}")
       fi
@@ -5584,7 +5616,11 @@ save msg *paths:
     fi
     stage
     if [ ${#paths[@]} -gt 0 ]; then quiet() { git diff --cached --quiet -- "${paths[@]}"; }; else quiet() { git diff --cached --quiet; }; fi
-    if quiet; then if [ -n "$repo_saved" ]; then shell_send; else just _msg nothing-new; fi; exit 0; fi
+    if quiet; then
+      if [ -n "$repo_saved" ]; then shell_send
+      elif [ -z "$group_skipped" ]; then just _msg nothing-new; fi
+      exit 0
+    fi
     # Messages start with the kind of change. A plain message gets "chore: ".
     if ! printf '%s' "$msg" | grep -qE '^(feat|fix|docs|chore|test|refactor|style|perf|build|ci|revert)(\([^)]*\))?!?: '; then
       msg="chore: $msg"
@@ -5743,7 +5779,7 @@ save msg *paths:
       fi
     fi
     # What a save of named paths left, so nobody believes it all went.
-    if [ ${#paths[@]} -gt 0 ]; then
+    if [ ${#paths[@]} -gt 0 ] && [ -z "$group_skipped" ]; then
       left=$(git status --short --untracked-files=all 2>/dev/null || true)
       if [ -n "$left" ]; then
         echo "  not in this save, still unsaved: $(wc -l <<< "$left" | tr -d ' ') file(s)"

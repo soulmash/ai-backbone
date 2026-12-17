@@ -295,8 +295,9 @@ just publish shell                 # the shell to its own remote, no repository
 
 `just save <name>` also takes the shell's own files that changed (its
 Justfile, `.gitignore`, `AGENTS.md`, `.ai-backbone/`, `docs/rules/` and the
-like) into the shell's commit. `shell` names the shell itself unless a
-repository is called `shell`. The shell's own commit and push hooks lint and
+like) into the shell's commit. It lists changed files outside that scope.
+Use `just save shell "<message>"` to save those files. `shell` names the shell
+itself unless a repository is called `shell`. The shell's own commit and push hooks lint and
 test the shell itself: with no project named they never take the route to a
 repository (which would refuse "name the project"), and when the shell has no
 lint or test of its own they pass. A named save runs that repository's lint.

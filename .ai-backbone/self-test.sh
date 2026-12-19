@@ -206,11 +206,17 @@ says() { local pat=$1; shift; local out; out=$( "$@" 2>&1 ); printf '%s\n' "$out
 # with something missing, and failing the suite for it teaches nobody anything.
 repo_doctor() { just doctor 2>&1 | sed -n '/^Repo:/,/^$/p'; }
 
+# Only the known restriction (AppArmor refusing bubblewrap a user namespace)
+# skips the sandbox checks. Any other probe failure is a FAIL with what
+# bubblewrap said, and the checks that need a sandbox are left out after it.
 skip_bwrap_checks() {
   local problem
   problem=$(just -f "$root/Justfile" _sandbox bwrap-problem) || return 1
   [ -n "$problem" ] || return 1
-  printf '  skipped: %s\n' "$problem"
+  case "$problem" in
+    AppArmor*) printf '  skipped: %s\n' "$problem" ;;
+    *) bad "bubblewrap starts a sandbox"; printf '        %s\n' "$problem" ;;
+  esac
 }
 
 # An unset lane runs every section. A section that needs files another section
@@ -4495,18 +4501,26 @@ section "bubblewrap user namespace probe (n-e12c25)"
 bw_probe_bin="$tmp/bwrap-probe-bin"; mkdir -p "$bw_probe_bin"
 printf '#!/bin/sh\necho Linux\n' > "$bw_probe_bin/uname"
 printf '#!/bin/sh\n[ "$*" = "-n kernel.apparmor_restrict_unprivileged_userns" ] && echo "$BW_RESTRICT"\n' > "$bw_probe_bin/sysctl"
-printf '#!/bin/sh\n[ "$*" = "--ro-bind / / true" ] && [ "$BW_PROBE_OK" = 1 ]\n' > "$bw_probe_bin/bwrap"
+printf '#!/bin/sh\n[ "$*" = "--ro-bind / / true" ] && [ "$BW_PROBE_OK" = 1 ] && exit 0\nprintf "%%s\\n" "$BW_ERR" >&2; exit 1\n' > "$bw_probe_bin/bwrap"
 chmod +x "$bw_probe_bin"/*
 bw_doctor() { PATH="$bw_probe_bin:$PATH" just -f "$root/Justfile" doctor; }
-bw_skip() { PATH="$bw_probe_bin:$PATH" skip_bwrap_checks; }
+# The helper's FAIL is caught here, in a subshell, so the stand-in case does not
+# turn this suite red.
+bw_skip() { ( bad() { printf 'FAIL: %s\n' "$1"; }; PATH="$bw_probe_bin:$PATH" skip_bwrap_checks ); }
+bw_denied='bwrap: setting up uid map: Permission denied'
+bw_other='bwrap: execvp true: No such file or directory'
 check "doctor names the AppArmor restriction and the profile fix on one line" \
-  "BW_RESTRICT=1 BW_PROBE_OK=0 says '^  warn  AppArmor .*kernel.apparmor_restrict_unprivileged_userns=1.*abi <abi/4.0>,.*include <tunables/global>.*flags=\(unconfined\).*userns, include if exists <local/bwrap>.*sudo apparmor_parser -r /etc/apparmor.d/bwrap$' bw_doctor"
+  "BW_RESTRICT=1 BW_PROBE_OK=0 BW_ERR='$bw_denied' says '^  warn  AppArmor .*kernel.apparmor_restrict_unprivileged_userns=1.*abi <abi/4.0>,.*include <tunables/global>.*flags=\(unconfined\).*userns, include if exists <local/bwrap>.*sudo apparmor_parser -r /etc/apparmor.d/bwrap$' bw_doctor"
 check "the sandbox checks skip with the AppArmor reason" \
-  "BW_RESTRICT=1 BW_PROBE_OK=0 says '^  skipped: AppArmor .*blocks bubblewrap user namespaces' bw_skip"
+  "BW_RESTRICT=1 BW_PROBE_OK=0 BW_ERR='$bw_denied' says '^  skipped: AppArmor .*blocks bubblewrap user namespaces' bw_skip && ! BW_RESTRICT=1 BW_PROBE_OK=0 BW_ERR='$bw_denied' says '^FAIL' bw_skip"
 check "a working bubblewrap probe does not warn or skip with the restriction on" \
   "! BW_RESTRICT=1 BW_PROBE_OK=1 says '^  warn  .*bubblewrap' bw_doctor && ! BW_RESTRICT=1 BW_PROBE_OK=1 bw_skip"
-check "a failed probe with the restriction off skips without naming AppArmor" \
-  "BW_RESTRICT=0 BW_PROBE_OK=0 says '^  skipped: bubblewrap could not start a sandbox' bw_skip"
+check "a probe that fails for another reason with the restriction on gets a general warning with bubblewrap's error" \
+  "BW_RESTRICT=1 BW_PROBE_OK=0 BW_ERR='$bw_other' says '^  warn  bubblewrap could not start a sandbox .*execvp true: No such file or directory' bw_doctor && ! BW_RESTRICT=1 BW_PROBE_OK=0 BW_ERR='$bw_other' says 'AppArmor|apparmor_parser' bw_doctor"
+check "a probe that fails for another reason is a FAIL, not a skip" \
+  "BW_RESTRICT=1 BW_PROBE_OK=0 BW_ERR='$bw_other' says '^FAIL: bubblewrap starts a sandbox' bw_skip && ! BW_RESTRICT=1 BW_PROBE_OK=0 BW_ERR='$bw_other' says '^  skipped' bw_skip"
+check "a failed probe with the restriction off is a FAIL without naming AppArmor" \
+  "BW_RESTRICT=0 BW_PROBE_OK=0 BW_ERR='$bw_denied' says '^FAIL: bubblewrap starts a sandbox' bw_skip && ! BW_RESTRICT=0 BW_PROBE_OK=0 BW_ERR='$bw_denied' says 'AppArmor' bw_skip"
 fi
 if lane_wants doctorwin; then
 section "doctor and setup.sh in Git Bash on Windows (spec 055)"

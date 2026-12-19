@@ -4426,14 +4426,19 @@ _sandbox *args:
     case "$cmd" in
       tool) tool ;;
       bwrap-problem)
-        if [ "$(tool)" = bwrap ] && ! bwrap --ro-bind / / true >/dev/null 2>&1; then
-          if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
+        # The probe's own error decides the advice: AppArmor is named only when
+        # the restriction is on and bubblewrap said it was refused a user
+        # namespace; any other failure is reported with what bubblewrap said.
+        if [ "$(tool)" = bwrap ] && ! bwrap_err=$(bwrap --ro-bind / / true 2>&1 >/dev/null); then
+          bwrap_err=$(printf '%s\n' "$bwrap_err" | grep -v '^[[:space:]]*$' | head -n 1)
+          if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ] \
+            && printf '%s\n' "$bwrap_err" | grep -qiE 'uid map|gid map|RTM_NEWADDR|new namespace|unshare'; then
             echo 'AppArmor (kernel.apparmor_restrict_unprivileged_userns=1) blocks bubblewrap user namespaces.' \
               'In /etc/apparmor.d/bwrap, put abi <abi/4.0>, and include <tunables/global> on separate lines, followed by' \
               'profile bwrap /usr/bin/bwrap flags=(unconfined) { userns, include if exists <local/bwrap> }' \
               'with the two rules on separate lines. Load it with sudo apparmor_parser -r /etc/apparmor.d/bwrap'
           else
-            echo 'bubblewrap could not start a sandbox (bwrap --ro-bind / / true failed)'
+            echo "bubblewrap could not start a sandbox (bwrap --ro-bind / / true failed: ${bwrap_err:-no error text})"
           fi
         fi
         ;;

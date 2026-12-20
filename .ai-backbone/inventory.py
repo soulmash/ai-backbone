@@ -42,6 +42,8 @@ def git_last(rel, start=None, end=None):
 
 # A recipe header: optional @, name, optional parameters, a colon that is not `:=`.
 HEADER = re.compile(r"^@?([A-Za-z_][\w-]*)(?:\s+[^#\n]*?)?\s*:(?![=:])")
+# A variable, exported or not: `name := ...`. Its value may hold a colon (a regex's `(?:`).
+ASSIGN = re.compile(r"^(?:export\s+)?[A-Za-z_][\w-]*\s*:=")
 
 
 def recipes():
@@ -49,7 +51,7 @@ def recipes():
     lines = read(CORE)
     heads = []
     for i, ln in enumerate(lines):
-        if ln[:1] in ("", " ", "\t", "#", "[") or ln.startswith("alias "):
+        if ln[:1] in ("", " ", "\t", "#", "[") or ln.startswith("alias ") or ASSIGN.match(ln):
             continue
         m = HEADER.match(ln)
         if m:

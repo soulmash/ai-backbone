@@ -4,9 +4,8 @@
 # `just template-update` overwrites it. Language recipes live in `stack.just`
 # (`just stack rust`). Anything you add below is yours and is never touched.
 
-# Per-machine settings (WORKER, WORKER_MODEL ...) go in `.env.backbone`: git-ignored, loaded for every recipe.
-set dotenv-load
-set dotenv-filename := ".env.backbone"
+# Per-machine settings (WORKER, WORKER_MODEL ...) go in `.env.backbone`: git-ignored;
+# `.ai-backbone/core.just` reads it for every recipe (spec 060).
 
 import? '.ai-backbone/core.just'   # optional, so a missing core gives a message, not a crash
 import? 'stack.just'

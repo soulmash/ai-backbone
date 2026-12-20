@@ -868,6 +868,31 @@ for i in $(seq 1 80); do printf -- '---\nstatus: approved\n---\n# %03d\n## Tasks
 out=$(just session-start 2>&1)
 check "and whatever it grows to, the whole is cut at 9,500 and says so" "[ \${#out} -le 10000 ] && grep -q '^(cut at 9,500 characters' <<<\"\$out\""
 rm -f docs/specs/0[0-9][0-9]-x.md brain/01-journal/2026-01-01.md
+# Spec 060: core.just reads only the project's own .env.backbone and exports only
+# its allowlist, the shell's value first. No just dotenv: dotenv-filename would
+# search the parent folders, and dotenv-path falls back to a project's or a
+# parent's .env (measured on just 1.59.0), so neither may load anything here.
+envp="$tmp/settings-parent"; mkdir -p "$envp/child/.ai-backbone"
+cp "$root/.ai-backbone/core.just" "$envp/child/.ai-backbone/core.just"
+{ cat "$root/.ai-backbone/seed/Justfile"; printf '\nshow-settings:\n    @echo "WORKER=[${WORKER-unset}] MODEL=[${WORKER_MODEL-unset}] SECRET=[${SECRET-unset}]"\n'; } > "$envp/child/Justfile"
+envshow() { (cd "$envp/child" && env -u WORKER -u WORKER_MODEL -u SECRET "$@" just show-settings 2>&1); }
+printf 'WORKER=from-the-parent\n' > "$envp/.env.backbone"
+out=$(envshow)
+check "a .env.backbone only in a parent folder is not read (spec 060)" "[ \"\$out\" = 'WORKER=[] MODEL=[] SECRET=[unset]' ]"
+printf 'WORKER=from-the-dotenv\nSECRET=from-the-dotenv\n' > "$envp/child/.env"
+out=$(envshow)
+check "a project's .env with no .env.backbone reaches no recipe (spec 060)" "[ \"\$out\" = 'WORKER=[] MODEL=[] SECRET=[unset]' ]"
+printf '# WORKER=a-comment\nWORKER=from-the-project\nSECRET=not-on-the-list\r\n' > "$envp/child/.env.backbone"
+out=$(envshow)
+check "the project's own .env.backbone is read, comments skipped, and only the allowlist is exported (spec 060)" "[ \"\$out\" = 'WORKER=[from-the-project] MODEL=[] SECRET=[unset]' ]"
+printf 'WORKER_MODEL=provider/model=fast\n' > "$envp/child/.env.backbone"
+out=$(envshow)
+check "a value with = in it survives whole (spec 060)" "[ \"\$out\" = 'WORKER=[] MODEL=[provider/model=fast] SECRET=[unset]' ]"
+printf 'WORKER=from-the-project\n' > "$envp/child/.env.backbone"
+out=$(envshow WORKER=from-the-shell)
+check "and the shell's own value wins over the file (spec 060)" "[ \"\$out\" = 'WORKER=[from-the-shell] MODEL=[] SECRET=[unset]' ]"
+check "neither the backbone's Justfile nor the seed turns on just's dotenv (spec 060)" \
+  "! grep -q '^set dotenv' '$root/Justfile' && ! grep -q '^set dotenv' '$root/.ai-backbone/seed/Justfile'"
 # What the week can take (spec 014). A fixture stands in for the transcripts and
 # for Claude Code's meter, so the real ones are never read or written by a test.
 fi
@@ -8182,7 +8207,9 @@ elif ! skip_bwrap_checks; then
   git -C "$dproj" commit -qm "chore: init"
   mkdir -p "$dproj/brain"
   printf 'PLANTED-OWN-BRAIN\n' > "$dproj/brain/note.md"
-  printf 'PLANTED-BACKBONE-ENV\n' > "$dproj/.env.backbone"
+  # A valid assignment: just loads this file into every recipe and stops on a
+  # line that is not NAME=value, before the sandbox is ever reached.
+  printf 'PROBE=PLANTED-BACKBONE-ENV\n' > "$dproj/.env.backbone"
   # The stand-in prints one line per probe. A read that works prints the
   # planted text, which the checks look for in the log.
   cat > "$sbxbin/opencode" << 'SBXEOF'
@@ -8249,7 +8276,7 @@ SBXEOF
   check "nor a sibling repository" \
     "grep -q '^sibling: refused' \"\$sbxlog\" && ! grep -q PLANTED-SIBLING \"\$sbxlog\""
   check "nor read or write its repository's .env.backbone, which every recipe loads (n-a2a03b)" \
-    "grep -q '^backbone-env: refused' \"\$sbxlog\" && grep -qx 'backbone-env-write: refused' \"\$sbxlog\" && ! grep -q PLANTED-BACKBONE-ENV \"\$sbxlog\" && [ \"\$(cat '$dproj/.env.backbone')\" = PLANTED-BACKBONE-ENV ]"
+    "grep -q '^backbone-env: refused' \"\$sbxlog\" && grep -qx 'backbone-env-write: refused' \"\$sbxlog\" && ! grep -q PLANTED-BACKBONE-ENV \"\$sbxlog\" && [ \"\$(cat '$dproj/.env.backbone')\" = PROBE=PLANTED-BACKBONE-ENV ]"
   if [ "$sbx_tool" = seatbelt ]; then
     check "on macOS each of those is a permission error" \
       "[ \"\$(grep -cE '^(ssh|codexbar|shell-brain|own-brain|sibling): refused .*Operation not permitted' \"\$sbxlog\")\" = 5 ]"

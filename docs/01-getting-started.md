@@ -303,14 +303,15 @@ The workers in use are `claude`, `opencode` and `agy` (Antigravity CLI). `kimi`
 still works and is on its way out. `grok` is retired: the recipe still accepts
 it, and nothing new is built for it.
 
-`WORKER`, `WORKER_BIN` and the other per-machine settings come from the
-shell's environment, or from `.env.backbone` at the project root, which every
-`just` recipe loads (`set dotenv-load` in the `Justfile`). The file is plain
-`NAME=value` lines, for example `WORKER=claude`. It is git-ignored (`.env.*`),
-so it stays on the machine, and a variable already set in the shell wins over
-the file. This is the way to keep them on Windows, where there is no profile to
-export from. A project made before this keeps its own `Justfile`: add the two
-`set` lines from `.ai-backbone/seed/Justfile` to use it. Chat and brain
+`WORKER`, `WORKER_BIN`, `WORKER_MODEL` and `DELEGATE_SANDBOX` come from the
+shell's environment, or from `.env.backbone` at the project root, which
+`.ai-backbone/core.just` reads for every recipe. Only the project's own file
+counts, never one in a parent folder, and never a `.env`. The file is plain
+`NAME=value` lines, for example `WORKER=claude`; a line starting with `#` is a
+comment and nothing is expanded. It is git-ignored (`.env.*`), so it stays on
+the machine, and a variable already set in the shell wins over the file. This
+is the way to keep them on Windows, where there is no profile to export from.
+A project made before this needs nothing but `just template-update`. Chat and brain
 language are not settings of this file; they stay in `AGENTS.md` section 0.
 
 When `WORKER` names one of them, the session manages. It sends one task,

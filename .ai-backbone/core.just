@@ -18,6 +18,17 @@
 # UTF-8 mode makes every Python a recipe runs read and write UTF-8.
 export PYTHONUTF8 := "1"
 
+# Per-machine settings (spec 060). Only this project's own `.env.backbone` is
+# read, never a parent folder's and never a `.env`, and only the names below are
+# exported, the shell's value first. The file is `KEY=value` lines: `#` starts a
+# comment line, nothing is expanded, a value may hold `=`, the last line wins.
+# A name in neither place is exported empty; every reader takes empty as unset.
+_settings := "\n" + replace(shell('cat -- "$1" 2>/dev/null || true', justfile_directory() / ".env.backbone"), "\r", "") + "\n"
+export WORKER := env("WORKER", replace_regex(_settings, '(?s)\A(?:.*\nWORKER=([^\n]*)\n.*|.*)\z', '${1}'))
+export WORKER_BIN := env("WORKER_BIN", replace_regex(_settings, '(?s)\A(?:.*\nWORKER_BIN=([^\n]*)\n.*|.*)\z', '${1}'))
+export WORKER_MODEL := env("WORKER_MODEL", replace_regex(_settings, '(?s)\A(?:.*\nWORKER_MODEL=([^\n]*)\n.*|.*)\z', '${1}'))
+export DELEGATE_SANDBOX := env("DELEGATE_SANDBOX", replace_regex(_settings, '(?s)\A(?:.*\nDELEGATE_SANDBOX=([^\n]*)\n.*|.*)\z', '${1}'))
+
 # ──────────────────────────── you ────────────────────────────
 
 # The four commands you will ever type

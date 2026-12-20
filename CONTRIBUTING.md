@@ -47,9 +47,14 @@ if you measure one, tell us what you found.
 3. Bring evidence: a test for a fix or a feature, screenshots for anything a
    person sees.
 4. Run `just self-test` before you send it, and say how it ended.
-5. Change the docs your change makes untrue, and add a line under
-   `[Unreleased]` in `CHANGELOG.md`: one sentence on what a user sees; the
-   story goes in the spec.
+5. Change the docs your change makes untrue, and write your changelog entry
+   in a new file `changes/<short-name>.md` (lower case, words joined by `-`),
+   not in `CHANGELOG.md`: the entry you would have put under `[Unreleased]`,
+   one sentence on what a user sees, bold first sentence; the story goes in
+   the spec. Two pull requests then never touch the same lines. At a release
+   `just changelog-fold <version>` puts the fragments, by file name, under the
+   new version and removes them; `just changelog-check origin/cloud` says
+   whether a branch keeps the rule.
 6. Code, comments and commit messages are in English. A commit message starts
    with its kind: `feat:`, `fix:`, `docs:`, `chore:`.
 

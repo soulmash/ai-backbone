@@ -523,7 +523,7 @@ doctor:
       perl -MEncode -e1 >/dev/null 2>&1 || echo "  warn  perl with the Encode module is missing: just publish refuses without it. Git for Windows ships it under /usr/bin; reinstall Git for Windows (winget install --id Git.Git -e)"
       [ "$(git config --get core.longpaths 2>/dev/null)" = true ] || echo "  warn  core.longpaths is off: a path past 260 characters (node_modules) fails -> git config --global core.longpaths true"
       if [ -f .gitattributes ] && grep -qE '^\*[[:space:]]+text=auto[[:space:]]+eol=lf' .gitattributes; then :
-      else echo "  warn  .gitattributes has no '* text=auto eol=lf' line: Git for Windows checks files out with CRLF and bash reads the CR as part of a word -> just template-update"; fi
+      else echo "  warn  .gitattributes has no '* text=auto eol=lf' line: Git for Windows checks files out with CRLF and bash reads the CR as part of a word -> add that line to .gitattributes (template-update never changes it), then check the files out again"; fi
       crlf=""
       for f in .ai-backbone/core.just .ai-backbone/*.sh; do
         # grep takes the CR off the line in Git Bash, so the bytes are counted.

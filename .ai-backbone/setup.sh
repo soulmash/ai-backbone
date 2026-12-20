@@ -30,6 +30,17 @@
 set -u
 need() { command -v "$1" >/dev/null 2>&1; }
 os=$(uname -s)
+# On native Windows a tool built on uv's own CPython can fail with "os error
+# 448 ... untrusted mount point" (issue #60), so there the tools are built on a
+# system Python, in the Windows form uv reads. None found, or another system: as before.
+uvt() {
+  py=
+  case "$os" in MINGW*|MSYS*|CYGWIN*)
+    py=$(UV_PYTHON_PREFERENCE=only-system uv python find 2>/dev/null || true)
+    case "$py" in /*|[A-Za-z]:*) if need cygpath; then py=$(cygpath -w "$py"); fi ;; *) py= ;; esac ;;
+  esac
+  if [ -n "$py" ]; then uv tool install "$1" --python "$py"; else uv tool install "$1"; fi
+}
 
 echo "This installs what is missing on this computer:"
 echo "  git, just, uv, gh, prek, graphify$( [ "$os" = Darwin ] && echo ', and Homebrew if needed')"
@@ -71,7 +82,7 @@ else
   # just.systems is unreachable (locked-down cloud sandboxes).
   # A sandbox drops a request now and then, so a refusal gets one more try.
   # Both attempts are live: what uv says is the only reason there is.
-  need just || { echo "-> just"; uv tool install rust-just || uv tool install rust-just; }
+  need just || { echo "-> just"; uvt rust-just || uvt rust-just; }
   need gh   || echo "-> gh is missing (only needed for just publish). See https://cli.github.com"
 fi
 
@@ -86,7 +97,7 @@ have_just() { just --version 2>/dev/null | awk '{print $2}'; }
 v=$(have_just)
 if need just && ! ver_ge "$v" "$need_just"; then
   echo "-> just $v at $(command -v just) is older than $need_just, which the recipes need"
-  if [ "$os" = Darwin ]; then brew upgrade just; else uv tool install rust-just || uv tool install rust-just; fi
+  if [ "$os" = Darwin ]; then brew upgrade just; else uvt rust-just || uvt rust-just; fi
   hash -r 2>/dev/null || true
   v=$(have_just)
   if ! ver_ge "$v" "$need_just"; then
@@ -95,8 +106,8 @@ if need just && ! ver_ge "$v" "$need_just"; then
     exit 1
   fi
 fi
-need prek     || { echo "-> prek";     uv tool install prek      || uv tool install prek; }
-need graphify || { echo "-> graphify"; uv tool install graphifyy || uv tool install graphifyy; }
+need prek     || { echo "-> prek";     uvt prek      || uvt prek; }
+need graphify || { echo "-> graphify"; uvt graphifyy || uvt graphifyy; }
 # cargo-audit is RustSec's reader (n-2ed2cf). It needs cargo, which this
 # script does not install: a machine without Rust is told the command by
 # doctor, and the exit below still counts only the tools named in the header.

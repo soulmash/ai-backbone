@@ -51,9 +51,67 @@ stable version:
     printf '%s %s\n' "$v" "$c" > STABLE
     echo "STABLE now says $v ($c). Save it, publish to cloud, and carry it (just carry): the gate never takes this file on its own."
 
-# The backbone's root holds its stable mark too
+# Fold changes/*.md into CHANGELOG.md under a new version, then remove them (issue #83) · just changelog-fold 26.12.1
+[positional-arguments]
+changelog-fold version:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # Fragments go in by file name, in C order: simple, and the same on every
+    # machine. They come first, then what [Unreleased] already held, all under
+    # the new heading; [Unreleased] is left empty.
+    export LC_ALL=C
+    v="$1"
+    [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Say a version: just changelog-fold 26.12.1"; exit 1; }
+    grep -qiE '^## \[unreleased\]' CHANGELOG.md || { echo "Not folded: CHANGELOG.md has no ## [Unreleased] heading."; exit 1; }
+    if grep -qE "^## \[?${v//./\\.}\]?( |$)" CHANGELOG.md; then echo "Not folded: CHANGELOG.md has $v already."; exit 1; fi
+    shopt -s nullglob; frags=(changes/*.md)
+    # macOS bash 3.2 calls an empty array unbound under set -u, so it is expanded with ${a[@]+...}.
+    body=$(mktemp); new=$(mktemp); trap 'rm -f "$body" "$new"' EXIT
+    # Each fragment without the blank lines around it, one blank line after it.
+    for f in ${frags[@]+"${frags[@]}"}; do
+      tr -d '\r' < "$f" | sed -e '/./,$!d' | awk '{ l[NR] = $0 } END { n = NR; while (n > 0 && l[n] ~ /^[ \t]*$/) n--; for (i = 1; i <= n; i++) print l[i] }'; echo
+    done > "$body"
+    awk 'tolower($0) ~ /^## \[unreleased\]/ { on = 1; next } on && /^## / { exit } on' CHANGELOG.md | tr -d '\r' | sed -e '/./,$!d' >> "$body"
+    if [ -z "$(tr -d ' \t\n' < "$body")" ]; then echo "Nothing to fold: no changes/*.md and [Unreleased] is empty."; exit 1; fi
+    tr -d '\r' < CHANGELOG.md | awk -v head="## $v — $(date +%Y-%m-%d)" -v bodyf="$body" '
+      function block(   l, n, i, b) { print; print ""; print head; print ""
+        while ((getline l < bodyf) > 0) b[++n] = l
+        while (n > 0 && b[n] == "") n--
+        for (i = 1; i <= n; i++) print b[i]; print ""; done = 1 }
+      !done && tolower($0) ~ /^## \[unreleased\]/ { block(); skip = 1; next }
+      skip && /^## / { skip = 0 }
+      skip { next }
+      { print }' > "$new"
+    cat "$new" > CHANGELOG.md
+    [ "${#frags[@]}" -eq 0 ] || rm -f -- "${frags[@]}"
+    echo "Folded ${#frags[@]} fragment(s) into CHANGELOG.md under $v and removed them. Line 1 of core.just says $v too, then save."
+
+# Whether this branch keeps the changelog rule against a base (issue #83) · just changelog-check origin/cloud
+[positional-arguments]
+changelog-check base="origin/cloud":
+    #!/usr/bin/env bash
+    set -uo pipefail
+    # A change under .ai-backbone/ brings a fragment, changes/<name>.md, and
+    # only changelog-fold writes [Unreleased]: a fold empties it under a new
+    # version heading, so a range that adds a heading may change it.
+    b=$(git merge-base "${1:-origin/cloud}" HEAD) || { echo "No common commit with ${1:-origin/cloud}."; exit 2; }
+    unrel() { git show "$1:CHANGELOG.md" 2>/dev/null | tr -d '\r' | awk 'tolower($0) ~ /^## \[unreleased\]/ { on = 1; next } on && /^## / { exit } on && NF'; }
+    heads() { git show "$1:CHANGELOG.md" 2>/dev/null | tr -d '\r' | awk '/^## [0-9]/'; }
+    folded=""; [ "$(heads "$b")" = "$(heads HEAD)" ] || folded=1
+    rc=0
+    if [ "$(unrel "$b")" != "$(unrel HEAD)" ] && { [ -z "$folded" ] || [ -n "$(unrel HEAD)" ]; }; then
+      echo "CHANGELOG.md: [Unreleased] is changed. Write the entry in changes/<name>.md instead; only just changelog-fold writes [Unreleased]."; rc=1
+    fi
+    if [ -n "$(git diff --name-only "$b" HEAD -- .ai-backbone)" ] && [ -z "$folded" ] \
+       && [ -z "$(git diff --name-only --diff-filter=A "$b" HEAD -- 'changes/*.md')" ]; then
+      echo "A change under .ai-backbone/ comes with a fragment: add changes/<name>.md."; rc=1
+    fi
+    [ "$rc" -ne 0 ] || echo "The changelog rule is kept."
+    exit "$rc"
+
+# The backbone's root holds its stable mark and the changelog fragments too
 _root-allow:
-    @echo STABLE
+    @echo STABLE changes
 
 # What code cloud has over main · just carry <commit> moves it now
 [positional-arguments]

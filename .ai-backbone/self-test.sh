@@ -244,7 +244,7 @@ lane_wants() {
     all) return 0 ;;
     rest)
       case "$id" in
-        suite|project|budget|save|clone|local|stable|session|radar|lint|plain|checks|build|flutter|ideas|notes|b27|b28|walk|fleet|fleetdisk|ports|panel|clash|profile|leaks|clean|inbox|recall|doctorwin|bwrap|case) return 0 ;;
+        suite|project|budget|save|clone|local|stable|session|radar|lint|plain|checks|build|flutter|ideas|notes|b27|b28|walk|fleet|fleetdisk|ports|panel|clash|profile|leaks|clean|inbox|recall|doctorwin|bwrap|case|changes) return 0 ;;
       esac
       return 1 ;;
     delegate) [ "$id" = delegate ] || [ "$id" = sccache ] || [ "$id" = sbxgit ] || [ "$id" = slots ]; return ;;
@@ -279,6 +279,7 @@ lane_wants() {
     recall) [ "$id" = recall ]; return ;;
     case) [ "$id" = case ]; return ;;
     sweep) [ "$id" = sweep ]; return ;;
+    changes) [ "$id" = changes ]; return ;;
     session) [ "$id" = session ]; return ;;
     *) printf 'unknown suite lane: %s\n' "${AI_BACKBONE_SUITE_LANE}" >&2; exit 2 ;;
   esac
@@ -590,6 +591,17 @@ check "a move uv refuses once is asked for once more, like every other install" 
 out=$(setup 9 2>&1); rc=$?
 check "and stops, naming the version and the path, when it cannot" "[ \$rc -ne 0 ] && [ \$(calls) = 2 ] && grep -q 'still 1.20.0 at' <<<\"\$out\" && ! grep -q 'fake just doctor' <<<\"\$out\" && ! grep -q 'Linux:  uv tool install' <<<\"\$out\""
 rm -f "$f/just"
+# Issue #60: on Git Bash setup.sh builds the tools on the system Python uv finds.
+# The stand-in uv logs what it was asked and names a Python only for only-system.
+for s in MINGW64_NT-10.0 Linux; do mkdir -p "$tmp/sp-$s"; printf '#!/bin/sh\necho %s\n' "$s" > "$tmp/sp-$s/uname"; cat > "$tmp/sp-$s/uv" <<'EOF'
+#!/bin/sh
+echo "$*" >> "$UV_LOG"
+[ "$1 $2 $UV_PYTHON_PREFERENCE" = "python find only-system" ] && echo 'C:\Py\python.exe'
+exit 0
+EOF
+chmod +x "$tmp/sp-$s/uname" "$tmp/sp-$s/uv"; mkdir -p "$tmp/sp-home-$s"; HOME="$tmp/sp-home-$s" PATH="$tmp/sp-$s:$tmp/sys" UV_LOG="$tmp/sp-$s.log" "$posix_sh" "$root/.ai-backbone/setup.sh" -y >/dev/null 2>&1; done
+check "on Git Bash setup.sh builds prek and graphify on the system Python (issue #60)" "grep -qx 'tool install prek --python C:.Py.python.exe' '$tmp/sp-MINGW64_NT-10.0.log' && grep -qx 'tool install graphifyy --python C:.Py.python.exe' '$tmp/sp-MINGW64_NT-10.0.log'"
+check "and elsewhere names no Python"                  "grep -qx 'tool install prek' '$tmp/sp-Linux.log' && grep -qx 'tool install rust-just' '$tmp/sp-Linux.log' && ! grep -q -- '--python' '$tmp/sp-Linux.log'"
 # tools-update on a Linux box: just came through uv and brew is not there. The PATH
 # hides brew and prek, or the suite would upgrade this machine's tools on every core commit.
 mkdir -p "$tmp/shim"; ln -sf "$(command -v just)" "$tmp/shim/just"
@@ -4630,6 +4642,7 @@ check "a perl without Encode is said, because publish refuses without it" "says 
 check "git's long paths being off is said, with the line that turns them on" "says 'core.longpaths is off.*git config --global core.longpaths true' env HOME='$dwh' GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 PATH='$dwb:$PATH' just doctor"
 cp .gitattributes "$tmp/dw-gitattributes"; printf '* text=auto\n' > .gitattributes
 check "a .gitattributes without eol=lf is said" "says 'no .\* text=auto eol=lf. line' dwl"
+check "and it says to add the line, not template-update, which never changes the project's .gitattributes" "says 'eol=lf. line.*add that line to .gitattributes' dwl && ! says 'eol=lf. line.*-> just template-update' dwl && grep -qx '.ai-backbone/seed/gitattributes -> .gitattributes' '$root/.ai-backbone/manifest.txt'"
 cp "$tmp/dw-gitattributes" .gitattributes
 printf 'echo hi\r\n' > .ai-backbone/crlf-test.sh
 check "a shell file with CRLF is named" "says 'CRLF line endings in .*crlf-test.sh' dwl"
@@ -10176,6 +10189,30 @@ check "a linked worktree draws no map and gets no graphify-out/ (n-850bfc)" "rm_
 check "so git worktree remove succeeds" "git -C '$rcm' worktree remove '$tmp/recall-map-wt'"
 cd "$root" || exit 1
 
+fi
+if lane_wants changes; then
+section "changelog fragments (issue #83)"
+cf="$tmp/changes"; mkdir -p "$cf/changes"
+cfj() { just -f "$rootn/Justfile" -d "$cf" "$@"; }
+cfg() { git -C "$cf" -c core.autocrlf=false -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
+printf '# Changelog\n\nIntro.\n\n## [Unreleased]\n\n**Old entry.** Kept.\n\n## 1.0.0 — 2026-01-01\n\n- first\n' > "$cf/CHANGELOG.md"
+cfg init -qb main; cfg add -A; cfg commit -qm "chore: start"
+printf '**B.** second.\n\n' > "$cf/changes/b-two.md"; printf '\r\n**A.** first.\r\n' > "$cf/changes/a-one.md"
+cf_want=$(printf '# Changelog\n\nIntro.\n\n## [Unreleased]\n\n## 1.0.1 — %s\n\n**A.** first.\n\n**B.** second.\n\n**Old entry.** Kept.\n\n## 1.0.0 — 2026-01-01\n\n- first' "$(date +%Y-%m-%d)")
+check "changelog-fold puts two fragments, by name, and the old [Unreleased] under the new version" \
+  "cfj changelog-fold 1.0.1 && [ \"\$(cat '$cf/CHANGELOG.md')\" = \"\$cf_want\" ] && [ -z \"\$(tr -cd '\\r' < '$cf/CHANGELOG.md')\" ]"
+check "and removes the fragments it folded" "[ -z \"\$(ls -A '$cf/changes')\" ]"
+check "a second fold of the same version, or of nothing, changes nothing" \
+  "! cfj changelog-fold 1.0.1 && ! cfj changelog-fold 1.0.2 && [ \"\$(cat '$cf/CHANGELOG.md')\" = \"\$cf_want\" ]"
+cfg checkout -q -- CHANGELOG.md; cfg checkout -qb topic
+mkdir -p "$cf/.ai-backbone"; echo x > "$cf/.ai-backbone/core.just"; cfg add -A; cfg commit -qm "feat: x"
+check "changelog-check refuses a change under .ai-backbone/ with no fragment" "says 'comes with a fragment' cfj changelog-check main && ! cfj changelog-check main"
+echo '**X.** y.' > "$cf/changes/x.md"; cfg add -A; cfg commit -qm "docs: fragment"
+check "and keeps one that brings changes/<name>.md" "cfj changelog-check main"
+perl -pi -e 's/^\*\*Old entry/**New.** z.\n\n**Old entry/' "$cf/CHANGELOG.md"; cfg commit -qam "docs: by hand"
+check "an edit to [Unreleased] by hand is refused" "says 'only just changelog-fold writes' cfj changelog-check main && ! cfj changelog-check main"
+cfg checkout -q HEAD~1 -- CHANGELOG.md; cfj changelog-fold 1.0.1 >/dev/null; cfg add -A; cfg commit -qm "chore: 1.0.1"
+check "and the fold's own edit is kept" "cfj changelog-check main"
 fi
 section "the suite leaves its own checkout as it found it"
 check "no lane changed a file in the tree the suite runs from" "[ \"\$(root_state)\" = \"\$root_state_before\" ] || { git -C '$root' status --short; false; }"

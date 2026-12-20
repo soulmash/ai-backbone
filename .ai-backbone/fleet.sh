@@ -14,7 +14,8 @@
 #   fleet.sh regate <repo> <branch> [gate]   gate a kept branch again and accept it on green
 #   fleet.sh wait <job>              return when that job's lane has ended
 #   fleet.sh install | uninstall     the timers (the dispatcher and the monitor every minute, the governor every 5)
-#                                    (`just fleet-install`: launchd on macOS, systemd user timers on Linux)
+#                                    (`just fleet-install`: launchd on macOS, systemd user timers on Linux,
+#                                    Task Scheduler on Windows through Git Bash)
 #
 # Config: FLEET_CONF (a shell file the project owns; .ai-backbone/examples/fleet.conf).
 # State: FLEET_HOME (default ~/.cache/ai-backbone/fleet): jobs/<pool>/*.job wait there,
@@ -49,8 +50,8 @@
 #   - a refill planner writes only into a staging folder, and every file it wrote is checked
 #     like a queued job before it joins the queue; a refused one never does.
 # bash 3.2 and BSD tools (macOS) or GNU tools (Linux). Windows only through WSL2 (spec 055):
-# the dispatcher, the lanes and fleet-install need it. Git Bash on Windows runs `govern` and
-# `status` by hand, the quota reading, and says "needs WSL2" to fleet-install.
+# the dispatcher and the lanes need it. Git Bash on Windows runs `govern` and `status` by
+# hand, the quota reading, and fleet-install's timers through Task Scheduler (issue #28).
 
 FLEET_HOME=${FLEET_HOME:-$HOME/.cache/ai-backbone/fleet}
 J=$FLEET_HOME/jobs
@@ -107,6 +108,12 @@ blank() { [ -z "$(printf '%s' "$1" | tr -d ' \t')" ]; }
 mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null || echo 0; }
 
 # ── lanes on record: run/<job> holds pid=, pool=, repo=, started= ──
+record_lane() {  # job, pid, pool, repository
+  local run="$FLEET_HOME/run" draft="$FLEET_HOME/run/.$1.$$"
+  # Readers can see the previous record while the lane writes the new one.
+  printf 'pid=%s\npool=%s\nrepo=%s\nstarted=%s\n' "$2" "$3" "$4" "$(date +%s)" > "$draft" &&
+    mv -f "$draft" "$run/$1"
+}
 gitbash() { case "$(os)" in MINGW*|MSYS*) return 0 ;; esac; return 1; }
 alive_lane() {  # the PID is alive and is a fleet lane, so a reused PID is not counted
   local c; kill -0 "$1" 2>/dev/null || return 1
@@ -471,6 +478,16 @@ backbone_just() {  # the core.just that holds _sccache-stable: beside this scrip
   done
   return 1
 }
+# A folder or file as a native program (just, on Windows) must be given it. Claude Code sets
+# MSYS_NO_PATHCONV=1 there, so a bare /c/... reaches the native just unconverted and its cygpath
+# call dies with os error 267. The same idiom as core.just: pwd -W is C:/..., plain pwd where
+# there is no -W. Paths only bash and git read stay as they are.
+native_path() {
+  local d b
+  if [ -d "$1" ]; then (cd "$1" && { pwd -W 2>/dev/null || pwd; }) || printf '%s' "$1"; return; fi
+  d=$(dirname "$1"); b=$(basename "$1")
+  if [ -d "$d" ]; then printf '%s/%s' "$(cd "$d" && { pwd -W 2>/dev/null || pwd; })" "$b"; else printf '%s' "$1"; fi
+}
 # Under a machine-wide lock per port: the repository lock does not cover another
 # repository's gate, which may build through the same server right now. Only a broken
 # server is stopped: one whose temp folder is gone fails every compile sent to it, and one
@@ -496,7 +513,7 @@ sccache_fresh() {  # worktree
     fi
     if ! core=$(backbone_just); then
       event "SCCACHE-RESTART: $port $why; stopped, and no core.just with _sccache-stable was found to start it"
-    elif just --justfile "$core" --working-directory "$1" _sccache-stable "$port" > /dev/null 2>&1; then
+    elif just --justfile "$(native_path "$core")" --working-directory "$(native_path "$1")" _sccache-stable "$port" > /dev/null 2>&1; then
       event "SCCACHE-RESTART: $port $why; started again with TMPDIR=$SCCACHE_STABLE_SAID"
     else
       event "SCCACHE-RESTART: $port $why; started again with TMPDIR=$SCCACHE_STABLE_SAID, and it still does not answer"
@@ -742,7 +759,7 @@ push_main() {
 gate_run() {
   local rc st="" l hit slots="" core
   # A gate's cargo waits for a build slot, as a worker's does (n-1891bb).
-  core=$(backbone_just) && slots=$(DELEGATE_BUILD_CAP=$BUILD_CAP just --justfile "$core" --working-directory "$wt" _build-slot 2>/dev/null) || slots=""
+  core=$(backbone_just) && slots=$(DELEGATE_BUILD_CAP=$BUILD_CAP just --justfile "$(native_path "$core")" --working-directory "$(native_path "$wt")" _build-slot 2>/dev/null) || slots=""
   [ -n "$slots" ] || say "GATE: no build slots here (no core.just with _build-slot); its cargo is not counted"
   [ -n "${REF_WATCH:-}" ] && st=$(mktemp "${TMPDIR:-/tmp}/fleet-ref.XXXXXX")
   ( cd "$wt" && ports_export && export DELEGATE_BUILD_CAP="$BUILD_CAP" PATH="${slots:+$slots:}$PATH" && AI_BACKBONE_FLEET_JOB=$job "${GUARD[@]}" bash -c "$gate" ) > "$LOG_DIR/$job.gate" 2>&1 < /dev/null; rc=$?
@@ -787,7 +804,7 @@ lane() {
   LOG=$LOG_DIR/$job.log
   trap 'exit 143' TERM; trap 'exit 130' INT
   trap lane_end EXIT
-  { echo "pid=$$"; echo "pool=$pool"; echo "repo=$(field "$jf" repo)"; echo "started=$(date +%s)"; } > "$FLEET_HOME/run/$job"
+  record_lane "$job" "$$" "$pool" "$(field "$jf" repo)"
   repo=$(expand_path "$(field "$jf" repo)"); mode=$(field "$jf" mode); gate=$(field "$jf" gate); mode=${mode:-merge}
   if blank "$gate"; then event "REFUSED: empty gate= (a job without a gate would merge work nobody tested)"; exit 2; fi
   [ -d "$repo" ] && repo=$(cd "$repo" && pwd -P)
@@ -796,7 +813,7 @@ lane() {
   worker=$(pool_var WORKER "$pool")
   [ -n "$worker" ] || { event "REFUSED: pool $pool has no WORKER_$pool"; exit 2; }
   hold_awake
-  { echo "pid=$$"; echo "pool=$pool"; echo "repo=$repo"; echo "started=$(date +%s)"; } > "$FLEET_HOME/run/$job"
+  record_lane "$job" "$$" "$pool" "$repo"
   taskf=${jf%.job}.task; [ -f "$taskf" ] || body "$jf" > "$taskf"
   MAIN=$(main_of "$repo")
   shell=$(shell_of "$repo"); proj=""; swt=""
@@ -924,7 +941,7 @@ map_after() {  # main's commit before the accept
   local core mwt
   mwt=$(main_worktree)
   [ -n "$mwt" ] && core=$(backbone_just) || return 0
-  just --justfile "$core" --working-directory "$mwt" _map-after "$mwt" "$1" >/dev/null 2>&1 || true
+  just --justfile "$(native_path "$core")" --working-directory "$(native_path "$mwt")" _map-after "$mwt" "$1" >/dev/null 2>&1 || true
 }
 accept_loop() {
   local br=$1 try sha old
@@ -1118,7 +1135,7 @@ start_job() {  # pool, queued file, repository
   FLEET_HOME=$FLEET_HOME FLEET_CONF=$FLEET_CONF nohup bash "$FLEET_HOME/bin/fleet.sh" lane "$dst" < /dev/null > /dev/null 2>&1 &
   pid=$!
   # On record before the next slot is counted, so one pass never starts past the cap.
-  { echo "pid=$pid"; echo "pool=$pool"; echo "repo=$3"; echo "started=$(date +%s)"; } > "$FLEET_HOME/run/$pool--$nm"
+  record_lane "$pool--$nm" "$pid" "$pool" "$3"
   touch "$FLEET_HOME/.last-start"
   job="$pool--$nm"; event "DISPATCH $pool -> $(basename "$3") ($(pool_var WORKER "$pool"), ${mode:-merge})"; job=""
   # give the lane a moment to show as a lane, so the count above sees it
@@ -1427,7 +1444,7 @@ claude_usage() {
   # Git Bash on Windows turns a lone /usage into a path, and the call becomes
   # a paid prompt that refreshes nothing; MSYS_NO_PATHCONV keeps it a command.
   (cd "${TMPDIR:-/tmp}" 2> /dev/null || cd /; MSYS_NO_PATHCONV=1 claude -p /usage > /dev/null 2>&1 < /dev/null) || true
-  python3 - "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" "${FLEET_NOW:-}" <<'PY'
+  python3 - "$(native_path "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json")" "${FLEET_NOW:-}" <<'PY'
 import json
 import sys
 import time
@@ -1491,7 +1508,7 @@ govern_pool() {
   elif ! command -v python3 > /dev/null 2>&1; then out=$(printf 'state=UNREAD\nreason=python3 is missing')
   else
     # shellcheck disable=SC2046
-    out=$(gov_forecast $(gov_conf_args "$pool") usage="$q/$pool.json" hist="$q/$pool.hist" prev="$st" running="$run" now="${FLEET_NOW:-}" 2>&1) \
+    out=$(gov_forecast $(gov_conf_args "$pool") usage="$(native_path "$q/$pool.json")" hist="$(native_path "$q/$pool.hist")" prev="$(native_path "$st")" running="$run" now="${FLEET_NOW:-}" 2>&1) \
       || out=$(printf 'state=UNREAD\nreason=the forecast failed: %s' "$(printf '%s' "$out" | tail -1)")
   fi
   { printf '%s\n' "$out"; echo "at=$(date +%s)"; } > "$st.new" && mv -f "$st.new" "$st"
@@ -1511,7 +1528,7 @@ govern_pool() {
 # asks python3 alone, as it always did. Nothing printed, exit 1, when the answer does not run.
 fleet_py() {
   local core py
-  core=$(backbone_just) && py=$(just --justfile "$core" _py 2> /dev/null) || py=$(command -v python3 2> /dev/null) || return 1
+  core=$(backbone_just) && py=$(just --justfile "$(native_path "$core")" _py 2> /dev/null) || py=$(command -v python3 2> /dev/null) || return 1
   "$py" -c 'import sys' > /dev/null 2>&1 || return 1
   printf '%s
 ' "$py"
@@ -2007,6 +2024,12 @@ TIMER_ENV="PATH FLEET_HOME FLEET_CONF FLEET_SRC FLEET_QUIET"
 timers_rec() { printf '%s' "$FLEET_HOME/timers.installed"; }
 agents_dir() { printf '%s' "$HOME/Library/LaunchAgents"; }
 units_dir() { printf '%s' "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"; }
+tasks_dir() { printf '%s' "$FLEET_HOME/timers"; }   # Windows: each task's script and definition
+windows() { case "$(os)" in MINGW*|MSYS*|CYGWIN*) return 0 ;; esac; return 1; }
+# Git Bash turns an argument that starts with / into a path; schtasks' switches must reach it as typed.
+schtasks_() { MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' schtasks "$@"; }
+winpath() { if command -v cygpath > /dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
+sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 # A launchd agent: every N seconds, the installed copy runs one command. AbandonProcessGroup:
 # launchd kills what is left in a job's process group when the job ends, and the lanes a
 # pass starts must outlive it.
@@ -2052,6 +2075,45 @@ timer_text() {  # name seconds
   printf '# %s\n[Unit]\nDescription=ai-backbone fleet: %s every %s seconds\n\n[Timer]\nOnActiveSec=%s\nOnUnitActiveSec=%s\nAccuracySec=1s\n\n[Install]\nWantedBy=timers.target\n' \
     "$TIMER_MARK" "$1" "$2" "$2" "$2"
 }
+# Windows: Task Scheduler starts a script of the fleet's own, which sets what launchd's
+# EnvironmentVariables and systemd's Environment= set, then runs the installed copy.
+task_script() {  # name command
+  local k
+  printf '#!/bin/bash\n# %s\n' "$TIMER_MARK"
+  for k in $TIMER_ENV MSYSTEM; do
+    [ -n "${!k:-}" ] && printf 'export %s=%s\n' "$k" "$(sq "${!k}")"
+  done
+  printf 'exec /bin/bash %s %s >> %s 2>&1\n' "$(sq "$FLEET_HOME/bin/fleet.sh")" "$2" "$(sq "$LOG_DIR/timer-$1.log")"
+}
+# Its task: every N seconds, for this user while logged in, on battery too, with no window
+# (conhost --headless). Parallel: a pass's lanes keep its task running, and IgnoreNew would
+# skip every pass after it; dispatch, govern and monitor each take their own lock instead.
+task_xml() {  # name seconds script
+  cat <<EOF
+<?xml version="1.0" encoding="UTF-16"?>
+<!-- $TIMER_MARK -->
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>ai-backbone fleet: $1 every $2 seconds; $TIMER_MARK</Description></RegistrationInfo>
+  <Triggers><TimeTrigger><StartBoundary>2000-01-01T00:00:00</StartBoundary><Repetition><Interval>PT$2S</Interval></Repetition><Enabled>true</Enabled></TimeTrigger></Triggers>
+  <Principals><Principal id="Author"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <Enabled>true</Enabled>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>conhost.exe</Command><Arguments>--headless "$(xml "$(winpath "$BASH")")" "$(xml "$(winpath "$3")")"</Arguments></Exec></Actions>
+</Task>
+EOF
+}
+# schtasks reads a task's XML only as UTF-16; the file kept is UTF-8, a copy goes to schtasks.
+task_create() {  # task name, xml file
+  local t="$2.utf16.$$" r=0
+  { printf '\377\376'; iconv -f UTF-8 -t UTF-16LE "$2"; } > "$t" && schtasks_ /Create /TN "$1" /XML "$(winpath "$t")" /F > /dev/null 2>&1 || r=1
+  rm -f "$t"; return $r
+}
 put_file() {  # path text: written only when it differs; prints new, changed or unchanged
   local t
   mkdir -p "$(dirname "$1")" || return 1
@@ -2061,12 +2123,15 @@ put_file() {  # path text: written only when it differs; prints new, changed or 
 }
 fleet_install() {
   load_conf
-  local sys name sec cmd f g st uid rec loaded
+  local sys name sec cmd f g st g_st uid rec loaded
   sys=$(os)
-  case "$sys" in Darwin|Linux) ;;
-    MINGW*|MSYS*|CYGWIN*) echo "fleet-install: needs WSL2 on Windows (the timers are launchd on macOS and systemd on Linux); run it inside WSL2"; exit 2 ;;
-    *) echo "fleet-install: $sys has no scheduler the fleet knows (launchd on macOS, systemd on Linux)"; exit 2 ;;
+  case "$sys" in Darwin|Linux|MINGW*|MSYS*|CYGWIN*) ;;
+    *) echo "fleet-install: $sys has no scheduler the fleet knows (launchd on macOS, systemd on Linux, Task Scheduler on Windows)"; exit 2 ;;
   esac
+  if windows; then
+    command -v schtasks > /dev/null 2>&1 || { echo "fleet-install: schtasks is not on PATH; Task Scheduler runs the timers on Windows"; exit 2; }
+    command -v iconv > /dev/null 2>&1 || { echo "fleet-install: iconv is not on PATH; Git Bash brings it"; exit 2; }
+  fi
   # The timers run the installed copy; FLEET_SRC lets a pass bring it up to date after a backbone update.
   install_self
   FLEET_CONF=$(cd "$(dirname "$FLEET_CONF")" && pwd)/$(basename "$FLEET_CONF")
@@ -2087,6 +2152,16 @@ fleet_install() {
         launchctl bootstrap "gui/$uid" "$f" > /dev/null 2>&1 || echo "  launchctl bootstrap gui/$uid $f failed: the file is written, the timer is not loaded"
       fi
       echo "  $name every $sec s: $f ($st)"
+    elif windows; then
+      f="$(tasks_dir)/ai-backbone-fleet-$name.sh"; g="$(tasks_dir)/ai-backbone-fleet-$name.xml"
+      st=$(put_file "$f" "$(task_script "$name" "$cmd")") || { echo "fleet-install: could not write $f"; exit 1; }
+      printf '%s\n' "$f" >> "$rec.new"
+      g_st=$(put_file "$g" "$(task_xml "$name" "$sec" "$f")") || { echo "fleet-install: could not write $g"; exit 1; }
+      printf '%s\n' "$g" >> "$rec.new"
+      if [ "$g_st" != unchanged ] || ! schtasks_ /Query /TN "ai-backbone-fleet-$name" > /dev/null 2>&1; then
+        task_create "ai-backbone-fleet-$name" "$g" || echo "  schtasks /Create ai-backbone-fleet-$name failed: the files are written, the timer is not loaded"
+      fi
+      echo "  $name every $sec s: task ai-backbone-fleet-$name, $f ($st) and $g ($g_st)"
     else
       f="$(units_dir)/ai-backbone-fleet-$name.service"; g="$(units_dir)/ai-backbone-fleet-$name.timer"
       st=$(put_file "$f" "$(service_text "$name" "$sec" "$cmd")") || { echo "fleet-install: could not write $f"; exit 1; }
@@ -2108,6 +2183,8 @@ $(fleet_timers)
 EOF
     echo "  They run while you are logged in; to keep them running after you log out: loginctl enable-linger"
   fi
+  windows && echo "  They run while you are logged in, with no window; schtasks /Query /TN ai-backbone-fleet-dispatch shows one."
+
   sort -u "$rec.new" > "$rec"; rm -f "$rec.new"
   echo "  They run $FLEET_HOME/bin/fleet.sh with $FLEET_CONF."
   echo "  Their own output: $LOG_DIR/timer-<name>.log; the events: $FLOG"
@@ -2119,7 +2196,8 @@ fleet_uninstall() {
   mkdir -p "$FLEET_HOME"
   # What install wrote, by its record; with no record, the fleet's own names that carry its mark.
   { [ -f "$rec" ] && cat "$rec"
-    ls "$(agents_dir)"/ai-backbone.fleet.*.plist "$(units_dir)"/ai-backbone-fleet-*.service "$(units_dir)"/ai-backbone-fleet-*.timer 2>/dev/null
+    ls "$(agents_dir)"/ai-backbone.fleet.*.plist "$(units_dir)"/ai-backbone-fleet-*.service "$(units_dir)"/ai-backbone-fleet-*.timer \
+      "$(tasks_dir)"/ai-backbone-fleet-*.xml "$(tasks_dir)"/ai-backbone-fleet-*.sh 2>/dev/null
   } | sort -u > "$rec.todo"
   while read -r f; do
     [ -f "$f" ] && grep -qF "$TIMER_MARK" "$f" || continue
@@ -2128,10 +2206,12 @@ fleet_uninstall() {
       *.plist) launchctl bootout "gui/$uid/${base%.plist}" > /dev/null 2>&1 ;;
       *.timer) systemctl --user disable --now "$base" > /dev/null 2>&1; units=1 ;;
       *.service) systemctl --user stop "$base" > /dev/null 2>&1; units=1 ;;
+      *.xml) schtasks_ /Delete /TN "${base%.xml}" /F > /dev/null 2>&1 ;;
     esac
     rm -f "$f" && { echo "removed $f"; n=$((n + 1)); }
   done < "$rec.todo"
   rm -f "$rec.todo" "$rec"
+  rmdir "$(tasks_dir)" 2> /dev/null   # install made it on Windows; only when nothing else is in it
   if [ "$n" -eq 0 ]; then echo "No fleet timers are installed for this user: nothing to remove."; return 0; fi
   [ $units = 1 ] && systemctl --user daemon-reload > /dev/null 2>&1
   echo "The fleet's timers are gone. Running lanes finish on their own; queued jobs wait for just fleet dispatch."
@@ -2199,7 +2279,7 @@ panel() {
   local data py=${PANEL_PY:-$(fleet_py || echo python3)} rc
   data=$(mktemp "${TMPDIR:-/tmp}/fleet-panel.XXXXXX") || exit 1
   if [ -n "${FLEET_CONF:-}" ] && [ -f "$FLEET_CONF" ]; then ( load_conf; panel_data ) > "$data" 2> /dev/null; fi
-  "$py" - "$data" "$@" <<'PY'
+  "$py" - "$(native_path "$data")" "$@" <<'PY'
 import datetime as dt
 import glob
 import json

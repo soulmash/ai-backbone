@@ -11,6 +11,12 @@ import subprocess
 import sys
 import time
 
+# LF on Windows too: native python writes CRLF, and `names` read by bash then gave
+# "example\r", a fork name publish refused.
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(newline="\n")
+
 
 class ForkError(Exception):
     pass
@@ -179,28 +185,61 @@ def sync_fork(name):
     print(f"Push is a separate approved step: just fork-push {name}")
 
 
-def rule_files(repo):
+def git_bytes(args, repo):
+    try:
+        result = subprocess.run(
+            ["git"] + args, cwd=str(repo), stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ForkError(f"git could not finish: {exc}") from exc
+    if result.returncode:
+        raise ForkError(f"git {args[0]} failed: {result.stderr.decode('utf-8', 'replace').strip()}")
+    return result.stdout
+
+
+def rule_blobs(repo, branch=""):
+    """The tracked rule files of a local branch's tip, or of the checkout without a branch.
+
+    Ignored and untracked files (node_modules/*/CONTRIBUTING.md) are never part of it, so the
+    acknowledged digest and the digest of a branch come from the same set of files. Without a
+    branch the files are read from the work tree, so an uncommitted change to a rule file still
+    stops the fork; with a branch they come from the object store, with no checkout."""
+    ref = f"refs/heads/{branch}" if branch else ""
+    if ref:
+        listing = git_bytes(["ls-tree", "-r", "-z", "--name-only", ref], repo)
+    else:
+        listing = git_bytes(["ls-files", "-z"], repo)
+    names = sorted(
+        n.decode("utf-8", "replace") for n in listing.split(b"\0")
+        if n and n.decode("utf-8", "replace").rsplit("/", 1)[-1] in ("AGENTS.md", "CONTRIBUTING.md")
+    )
+    if ref:
+        return [(n, git_bytes(["cat-file", "blob", f"{ref}:{n}"], repo)) for n in names]
     found = []
-    for root, dirs, files in os.walk(str(repo)):
-        dirs[:] = sorted(d for d in dirs if d != ".git")
-        for filename in sorted(files):
-            if filename in ("AGENTS.md", "CONTRIBUTING.md"):
-                path = Path(root) / filename
-                found.append((path.relative_to(repo).as_posix(), path))
-    return sorted(found, key=lambda item: item[0])
+    for n in names:
+        path = Path(repo) / n
+        if path.is_file():
+            found.append((n, path.read_bytes()))
+    return found
 
 
-def rules_digest(repo):
+def rule_files(repo):
+    return [(name, Path(repo) / name) for name, _ in rule_blobs(repo)]
+
+
+def rules_digest(repo, branch=""):
     digest = hashlib.sha256()
-    for name, path in rule_files(repo):
-        digest.update(name.encode("utf-8") + b"\0" + path.read_bytes() + b"\0")
+    for name, data in rule_blobs(repo, branch):
+        data = data.replace(b"\r\n", b"\n")  # a checkout with autocrlf and the stored blob must agree
+        digest.update(name.encode("utf-8") + b"\0" + data + b"\0")
     return digest.hexdigest()
 
 
-def rules_check(name):
+def rules_check(name, branch=""):
     repo = repo_for(name)
     state = state_for(name)
-    current = rules_digest(repo)
+    current = rules_digest(repo, branch)
     if not state.get("rules_ack") or state.get("rules_ack") != current:
         raise ForkError(
             f"upstream rules for {name} are new or changed; delegation, pushing and posting stop until "
@@ -508,9 +547,18 @@ def branch_slug(branch):
     return slug
 
 
+def comment_number(value):
+    """The issue or pull-request number a comment draft targets; anything else is refused."""
+    if not re.fullmatch(r"[1-9][0-9]{0,8}", value or ""):
+        raise ForkError("a comment draft targets an issue or pull-request number, such as 12")
+    return value
+
+
 def draft_path(name, kind, branch=""):
-    if kind not in ("issue", "pr"):
-        raise ForkError("the draft kind is issue or pr")
+    if kind not in ("issue", "pr", "comment"):
+        raise ForkError("the draft kind is issue, pr or comment")
+    if kind == "comment":
+        return state_dir(name) / "drafts" / f"comment-{comment_number(branch)}.json"
     if kind == "pr":
         return state_dir(name) / "drafts" / f"pr-{branch_slug(branch)}.json"
     return state_dir(name) / "drafts" / "issue.json"
@@ -565,6 +613,8 @@ def draft_digest(draft):
     keys = ["kind", "target", "title", "body", "base", "branch"]
     if "head" in draft:
         keys.append("head")
+    if "repo" in draft:
+        keys.append("repo")
     fields = {key: draft.get(key, "") for key in keys}
     encoded = json.dumps(fields, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
@@ -580,7 +630,13 @@ def create_draft(name, kind, target, title, body_file, base="", branch=""):
         raise ForkError("a pull-request draft records both base and branch")
     if kind == "issue" and (base or branch):
         raise ForkError("an issue draft has no base or branch")
-    if not target or not title:
+    if kind == "comment":
+        if base or branch:
+            raise ForkError("a comment draft has no base or branch")
+        if title:
+            raise ForkError("a comment has no title; pass an empty title \"\"")
+        comment_number(target)
+    elif not target or not title:
         raise ForkError("a draft records a target and a title")
     try:
         body = Path(body_file).read_text(encoding="utf-8")
@@ -595,6 +651,11 @@ def create_draft(name, kind, target, title, body_file, base="", branch=""):
         "branch": branch,
         "approved_digest": "",
     }
+    if kind == "comment":
+        draft["repo"] = comment_repo(name)
+        write_json(draft_path(name, kind, target), draft)
+        print(f"Drafted a comment on {draft['repo']}#{target}. Read the exact text, then run just fork-approve {name} comment {target}.")
+        return
     if kind == "pr":
         draft["head"] = pr_head(repo, target, branch)
         migrate_legacy_pr(name)
@@ -607,6 +668,24 @@ def create_draft(name, kind, target, title, body_file, base="", branch=""):
         return
     write_json(draft_path(name, kind), draft)
     print(f"Drafted {kind} for {target}. Read the exact text, then run just fork-approve {name} {kind}.")
+
+
+def comment_repo(name):
+    """owner/repo of the fork's recorded upstream; a comment goes only there."""
+    slug = remote_slug(state_for(name).get("upstream", ""))
+    if not slug:
+        raise ForkError("the upstream of this fork is not an owner/repo address, so a comment has no place to go")
+    return slug
+
+
+def require_comment_place(name, draft, number):
+    """A comment draft is sent only to the number asked for, in the fork's current upstream."""
+    if draft.get("kind") != "comment":
+        return
+    if draft.get("target") != number:
+        raise ForkError(f"this draft targets #{draft.get('target')}, not #{number}; draft it again under its own number")
+    if draft.get("repo") != comment_repo(name):
+        raise ForkError(f"this draft is for {draft.get('repo')}, not the fork's upstream {comment_repo(name)}; draft it again")
 
 
 def migrate_legacy_pr(name):
@@ -649,15 +728,18 @@ def load_draft(name, kind, branch=""):
     path = draft_path(name, kind, branch)
     draft = read_json(path, default={})
     if not draft:
-        what = f"pr draft for branch {branch}" if kind == "pr" else f"{kind} draft"
+        what = {"pr": f"pr draft for branch {branch}", "comment": f"comment draft for #{branch}"}.get(kind, f"{kind} draft")
         raise ForkError(f"no {what}; create one with just fork-draft")
     return draft, path
 
 
 def show_approval(draft):
     print(f"Approve exact {draft['kind']} text:")
-    print(f"target: {draft['target']}")
-    print(f"title: {draft['title']}")
+    if draft["kind"] == "comment":
+        print(f"target: {draft['repo']}#{draft['target']}")
+    else:
+        print(f"target: {draft['target']}")
+        print(f"title: {draft['title']}")
     if draft["kind"] == "pr":
         print(f"base: {draft['base']}")
         print(f"branch: {draft['branch']}")
@@ -680,13 +762,14 @@ def approve_draft(name, kind, branch=""):
     if os.environ.get("AI_BACKBONE_FORK_WORKER"):
         raise ForkError("a worker can never approve a forge post")
     draft, path = load_draft(name, kind, branch)
+    require_comment_place(name, draft, branch)
     if draft.get("posted"):
         raise ForkError("this draft was already posted")
     require_head(draft)
     show_approval(draft)
     draft["approved_digest"] = draft_digest(draft)
     write_json(path, draft)
-    which = f"pr {draft['branch']}" if kind == "pr" else kind
+    which = {"pr": f"pr {draft['branch']}", "comment": f"comment {draft['target']}"}.get(kind, kind)
     print(f"Approved the exact {kind}; only just fork-post {name} {which} may send it.")
 
 
@@ -719,25 +802,29 @@ def post_draft(name, kind, branch=""):
         raise ForkError("a worker can never post an issue or pull request")
     rules_check(name)
     draft, path = load_draft(name, kind, branch)
+    require_comment_place(name, draft, branch)
     if draft.get("posted"):
         raise ForkError("this draft was already posted")
     require_head(draft)
     if not draft.get("approved_digest") or draft["approved_digest"] != draft_digest(draft):
-        raise ForkError("the target, title, body, base, branch or head differs from the approved exact text; nothing was posted")
+        raise ForkError("the target, title, body, base, branch, head or repository differs from the approved exact text; nothing was posted")
     payload = {"title": draft["title"], "body": draft["body"]}
-    if kind == "pr":
+    if kind == "comment":
+        payload = {"body": draft["body"]}
+        endpoint = f"repos/{draft['repo']}/issues/{draft['target']}/comments"
+    elif kind == "pr":
         payload.update({"base": draft["base"], "head": draft["head"]})
         endpoint = f"repos/{draft['target']}/pulls"
     else:
         endpoint = f"repos/{draft['target']}/issues"
     answer = forge_post(endpoint, payload)
     draft["posted"] = {
-        "number": answer.get("number"),
+        "number": answer.get("number", answer.get("id")),
         "url": answer.get("html_url", ""),
         "at": dt.datetime.now(dt.timezone.utc).isoformat(),
     }
     write_json(path, draft)
-    print(f"Posted {kind} {answer.get('number', '(no number returned)')} with the approved exact text.")
+    print(f"Posted {kind} {draft['posted']['number'] or '(no number returned)'} with the approved exact text.")
 
 
 def main(argv):
@@ -750,8 +837,8 @@ def main(argv):
         sync_fork(args[0])
     elif command == "refresh" and len(args) <= 1:
         refresh(args)
-    elif command == "rules-check" and len(args) == 1:
-        rules_check(args[0])
+    elif command == "rules-check" and len(args) in (1, 2):
+        rules_check(*args)
     elif command == "rules-ack" and len(args) == 1:
         rules_ack(args[0])
     elif command == "rules-task" and len(args) == 1:

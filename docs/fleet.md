@@ -23,7 +23,7 @@ five, and the desk skill for the session that manages it (below).
 | `just fleet-watch` | waits for the next event a managing session must see, prints that line and exits (below) |
 | `just fleet regate <repo> <branch> [gate]` | gates a kept branch again, on today's main, and accepts it on green |
 | `just fleet wait <job>` | returns when that job's lane has ended |
-| `just fleet-install` | runs the dispatcher and the system monitor every minute and the governor every five, for this user (launchd on macOS, systemd user timers on Linux) |
+| `just fleet-install` | runs the dispatcher and the system monitor every minute and the governor every five, for this user (launchd on macOS, systemd user timers on Linux, Task Scheduler on Windows) |
 | `just fleet-uninstall` | removes exactly what `fleet-install` wrote |
 
 ## Where things live
@@ -58,6 +58,7 @@ it again rewrites only what changed and says `unchanged` for the rest.
 |---|---|---|
 | macOS | `~/Library/LaunchAgents/ai-backbone.fleet.dispatch.plist`, `ai-backbone.fleet.govern.plist` and `ai-backbone.fleet.monitor.plist` | `launchctl bootstrap gui/<uid>` |
 | Linux | `~/.config/systemd/user/ai-backbone-fleet-dispatch.service` and `.timer`, `ai-backbone-fleet-govern.service` and `.timer`, `ai-backbone-fleet-monitor.service` and `.timer` | `systemctl --user enable --now` |
+| Windows (Git Bash) | `timers/ai-backbone-fleet-dispatch.sh` and `.xml`, `ai-backbone-fleet-govern.sh` and `.xml`, `ai-backbone-fleet-monitor.sh` and `.xml`, in the fleet's state | `schtasks /Create /TN ai-backbone-fleet-<name> /XML` |
 
 - Each timer runs `bin/fleet.sh` in the fleet's state with the config's path,
   the `PATH` of the shell that installed it, and `FLEET_SRC`: the project's
@@ -67,13 +68,24 @@ it again rewrites only what changed and says `unchanged` for the rest.
   since launchd otherwise kills what is left in a job's process group; the
   service sets `KillMode=process`, since systemd otherwise stops what is left
   in a oneshot service's group.
+- On Windows each task runs its `.sh` through Git Bash's `bash.exe` under
+  `conhost --headless`, so no window opens. The script sets what launchd's and
+  systemd's environment lines set. The task runs on battery too, and its
+  instances run in parallel: a pass's lanes keep its task running, and Task
+  Scheduler's default would skip every later pass; `dispatch`, `govern` and
+  `monitor` each take their own lock instead. The `.xml` kept is UTF-8; a
+  UTF-16 copy, which is what `schtasks` reads, is made and removed at install.
+  `schtasks /Query /TN ai-backbone-fleet-dispatch` shows one. The dispatcher's
+  lanes still need WSL2 on Windows (spec 058), so a native pass with jobs
+  queued for a worker is not yet a supported setup.
 - A job file dropped in a queue starts at the next dispatcher pass, so within
   a minute while the machine is awake: the first pass comes one interval after
   the timer is loaded (systemd's `OnActiveSec`, launchd's first `StartInterval`
   firing), the next ones an interval apart. The self-test reads both values
   from the files install wrote and fails above 120 seconds.
-- A systemd user timer runs while its user is logged in. To keep it running
-  after logging out: `loginctl enable-linger`.
+- A systemd user timer and a Windows task run while their user is logged in. To keep a
+  systemd timer running after logging out: `loginctl enable-linger`. A Windows task has no
+  such switch here; it stops at log-off.
 - `just fleet-uninstall` unloads and removes the files `timers.installed`
   lists, and, without that list, only files with the fleet's own names that
   carry the line install writes into each. Running lanes finish on their own;

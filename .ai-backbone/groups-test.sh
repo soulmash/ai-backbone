@@ -31,6 +31,9 @@ check "group init keeps repositories and worktree lanes out of the shell's histo
   "[ -d lanes ] && git check-ignore -q repos/alpha && git check-ignore -q repos/beta && git check-ignore -q repos/upstreamed && git check-ignore -q lanes/alpha-1"
 check "group project names come only from the validated repository tables" \
   "[ \"\$(just _group-names)\" = \"\$(printf 'alpha\\nbeta\\nupstreamed')\" ]"
+# Compared byte for byte: Git Bash's $(...) drops a \r before the last newline.
+check "group project names end their lines with LF alone, on Windows too" \
+  "just _group-names > '$tmp/g48-names' && tr -d '\\r' < '$tmp/g48-names' | cmp -s - '$tmp/g48-names'"
 printf 'text_view: Let the fork keep its upstream style\n' > "$tmp/g48-upstream-msg"
 check "a fork's commit message follows its upstream's style, an own repository's the conventional one" \
   "just _group-repo-hook commit-msg \"\$PWD/repos/upstreamed\" '$tmp/g48-upstream-msg' && ! just _group-repo-hook commit-msg \"\$PWD/repos/alpha\" '$tmp/g48-upstream-msg' >/dev/null 2>&1"
@@ -146,6 +149,28 @@ g48_alpha_head=$(git -C repos/alpha rev-parse HEAD)
 g48_beta_head=$(git -C repos/beta rev-parse HEAD)
 check "just save shell commits the shell's own files and no repository" \
   "just save shell 'chore: shell' && [ \"\$(git log -1 --format=%s)\" = 'chore: shell' ] && git show --name-only --format= HEAD | grep -qxF .gitignore && [ \"\$(git -C repos/alpha rev-parse HEAD)\" = '$g48_alpha_head' ] && [ \"\$(git -C repos/beta rev-parse HEAD)\" = '$g48_beta_head' ]"
+# n-c1dac2: a tracked file at the shell's root outside every project's own
+# paths (src/) was never taken by `just save <project>`, which then said
+# "Nothing new to save" as if all were saved. It now names the file and the
+# recipe that takes it.
+mkdir -p src; printf 'one\n' > src/tool.py
+just save shell 'chore: a tool at the shell root' >/dev/null 2>&1
+printf 'two\n' >> src/tool.py
+check "a project save with nothing new for it names the shell's other changes, not 'nothing new' alone" \
+  "says 'src/tool.py' just save alpha 'feat: nothing for alpha' && says 'just save shell' just save alpha 'feat: nothing for alpha'"
+check "and that save left the file unsaved, for just save shell to take" \
+  "[ -n \"\$(git status --porcelain -- src/tool.py)\" ] && just save shell 'chore: tool change' && [ -z \"\$(git status --porcelain -- src/tool.py)\" ]"
+# A project named shell takes that name (the routing gives it priority), so the
+# hint must not send the person to `just save shell` for the shell's files.
+printf 'three\n' >> src/tool.py
+git init -q -b main repos/shell
+git -C repos/shell commit -q --allow-empty -m 'feat: shell project fixture'
+check "with a project named shell, the hint explains the name conflict and does not recommend just save shell" \
+  "says 'named shell' just save alpha 'feat: nothing for alpha' && ! says 'Save them with: just save shell' just save alpha 'feat: nothing for alpha'"
+check "and just save shell then saves that project, leaving the shell's file unsaved, as the hint says" \
+  "just save shell 'chore: shell project' >/dev/null 2>&1; [ -n \"\$(git status --porcelain -- src/tool.py)\" ]"
+mv repos/shell "$tmp/g68-shell-project"
+just save shell 'chore: tool change 2' >/dev/null 2>&1
 git init -q --bare "$tmp/g48-shell.git"
 git remote add origin "$tmp/g48-shell.git"
 g48_alpha_remote=$(git -C "$tmp/g48-alpha.git" rev-parse main)
@@ -495,6 +520,13 @@ mkdir "$tmp/alpha"
 git init -q -b main "$tmp/alpha"
 check "group-add dry run refuses a second project with the same name" \
   "says \"project: 'alpha' is already in this group\" just group-add '$tmp/alpha'"
+# n-ecf0a4: a fresh repo already under repos/ with no [repos.<name>] table is not a clash with itself.
+git init -q -b main repos/inplace
+git -C repos/inplace commit -q --allow-empty -m 'feat: fixture' --no-verify
+inplace_out=$(just group-add "$PWD/repos/inplace" 2>&1 || true)
+check "group-add dry run does not count a project's own folder under repos/ as a clash" \
+  "! grep -qF 'is already in this group' <<<\"\$inplace_out\" && grep -qF 'Dry run only: nothing changed' <<<\"\$inplace_out\""
+rm -rf repos/inplace
 
 # Task 5: all refusals precede the clone; the old remote-backed folder stays put.
 group_add_test_recipe() {
@@ -693,6 +725,40 @@ check "a prek registration in a moved project's git config is kept aside, not ru
   "[ -z \"\$(git -C repos/g48-local config --get-all prek.managedhook)\" ] && ! git -C repos/g48-local config --get-regexp '^hook\\.prek-managed-' >/dev/null"
 check "a local move keeps copied scratch files only in the private shell" \
   "[ ! -e repos/g48-local/scratch.txt ] && grep -qx 'local scratch' brain/g48-local/local/scratch.txt && ! git -C repos/g48-local ls-files --error-unmatch scratch.txt >/dev/null 2>&1"
+
+# PR #81: a project already under repos/<name>/ is applied in place: the folder
+# stays, the shell files are copied out, nothing is cloned. With and without origin.
+for g48in in in-place-local in-place-origin in-place-locked; do
+  g48dir="repos/g48-$g48in"
+  mkdir -p "$g48dir"
+  git init -q -b main "$g48dir"
+  group_add_test_recipe "$g48dir"
+  mkdir -p "$g48dir/docs/specs"
+  printf 'in place app\n' > "$g48dir/app.txt"
+  printf 'in place spec\n' > "$g48dir/docs/specs/001-place.md"
+  git -C "$g48dir" add -A
+  git -C "$g48dir" commit -qm 'feat: in-place project' --no-verify
+done
+git clone -q --bare repos/g48-in-place-origin "$tmp/g48-in-place.git"
+git -C repos/g48-in-place-origin remote add origin "$tmp/g48-in-place.git"
+git -C repos/g48-in-place-origin fetch -q origin
+git -C repos/g48-in-place-origin branch -q --set-upstream-to=origin/main main
+git -C repos/g48-in-place-locked remote add origin "$tmp/g48-in-place-locked-missing.git"
+printf '#!/bin/sh\necho "This repository is never pushed." >&2\nexit 1\n' > repos/g48-in-place-locked/.git/hooks/pre-push
+chmod +x repos/g48-in-place-locked/.git/hooks/pre-push
+for g48in in in-place-local in-place-origin in-place-locked; do
+  g48real=$(cd "repos/g48-$g48in" && pwd -P)
+  g48head=$(git -C "repos/g48-$g48in" rev-parse HEAD)
+  g48rc=0
+  HOME="$tmp/g48-add-home" GROUP_ADD_TEST_LOG="$tmp/g48-$g48in-test.log" just group-add "$g48real" --apply > "$tmp/g48-$g48in.out" 2>&1 || g48rc=$?
+  eval "g48rc_${g48in//-/_}=\$g48rc; g48head_${g48in//-/_}=\$g48head"
+done
+check "group-add apply on a project already under repos/ keeps the folder, copies the shell files and clones nothing" \
+  "[ \$g48rc_in_place_local -eq 0 ] && [ -f repos/g48-in-place-local/app.txt ] && [ -f docs/specs/g48-in-place-local/001-place.md ] && [ ! -e repos/g48-in-place-local/g48-in-place-local ] && [ \"\$(git -C repos/g48-in-place-local rev-list --count HEAD)\" = 2 ] && grep -qF 'Way back: the project stayed in' '$tmp/g48-in-place-local.out' && ! grep -qF 'Way back: move ' '$tmp/g48-in-place-local.out'"
+check "group-add apply on an in-place project with origin clones nothing and prints a way back that fits" \
+  "[ \$g48rc_in_place_origin -eq 0 ] && [ -f repos/g48-in-place-origin/app.txt ] && [ -f docs/specs/g48-in-place-origin/001-place.md ] && [ \"\$(git -C repos/g48-in-place-origin rev-parse HEAD~1)\" = \"\$g48head_in_place_origin\" ] && git -C repos/g48-in-place-origin remote get-url origin >/dev/null && ! grep -qE 'new clone|old project was not moved|back to' '$tmp/g48-in-place-origin.out' && grep -qF 'git -C' '$tmp/g48-in-place-origin.out' && grep -qF 'reset --hard HEAD~1' '$tmp/g48-in-place-origin.out'"
+check "group-add apply in place on a never-push project drops its origin like the move does" \
+  "[ \$g48rc_in_place_locked -eq 0 ] && [ -f repos/g48-in-place-locked/app.txt ] && ! git -C repos/g48-in-place-locked remote get-url origin >/dev/null 2>&1 && ! repos/g48-in-place-locked/.git/hooks/pre-push >/dev/null 2>&1"
 
 g48fresh="$tmp/g48-fresh"
 git init -q -b main "$g48fresh"

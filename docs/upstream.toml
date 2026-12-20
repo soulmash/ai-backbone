@@ -71,7 +71,7 @@ check = "`claude doctor` says the installed version and `Auto-update channel`; p
 [[watch]]
 name = "opencode"
 source = "brew:opencode"
-pin = "2.3.2"
+pin = "2.5.1"
 why = "the worker CLI a delegated job is handed to, when WORKER is opencode"
 check = "what a headless run accepts, and whether the binary still answers `opencode --version`"
 

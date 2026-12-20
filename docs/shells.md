@@ -147,6 +147,7 @@ file, private note or agent configuration is installed into its history.
 just fork <our-fork-url> <upstream-url>  # clone into repos/<name>/
 just fork-sync <name>                    # local default branch, fast-forward only
 just fork-push <name>                    # separately approved push to origin
+just fork-push <name> <branch>           # push that branch, no checkout needed
 just fork-refresh                        # refresh every fork's cache
 just fork-refresh <name>                 # or only one
 ```
@@ -157,6 +158,13 @@ pushes. After it, `fork-push` is the explicit remote-write step. `just publish`
 also passes every fork through the same secret and private-name gate before
 pushing its current branch to `origin`, then publishes the shell only to its own
 private remote. Neither command pushes to `upstream`.
+
+With a branch name, `fork-push` sends that local branch (`git push origin <branch>`)
+and leaves the fork's checkout alone, so a desk can push a pull-request branch
+without checking it out in the shared clone. The rules check reads the rule files of that branch's tip, not the working tree, so a rule changed
+only on the branch is refused until you acknowledge it. Without a branch the tracked rule files are read from the work tree, with a branch from that branch's commit; untracked and ignored files count on neither side, so an ignored `node_modules/*/CONTRIBUTING.md` changes nothing. A fork with ignored rule files or CRLF line endings needs one `fork-rules-ack` after updating. The same
+scan runs, over that branch's commits and tags instead of `HEAD`. A missing branch
+or a `delegate/*` branch sends nothing, and says so before the rules check. Without a branch, nothing changes.
 
 In a fork, that scan (before `fork-push`, `just publish` and a plain
 `git push` alike) leaves out every commit a ref of `upstream` already has:
@@ -197,7 +205,7 @@ block by the upstream's rules, and a warning to hold new pull requests while
 our runs are 50 or more, or a fifth, of the queue. A fork with nothing wrong adds
 no line.
 
-Issue and pull-request text has a three-step gate. Start the body from the
+Issue, pull-request and comment text has a three-step gate. Start the body from the
 upstream's own template and keep it in a file outside the public fork. A draft
 records the exact target, title and body; a pull request also records its base
 and topic branch:
@@ -205,9 +213,18 @@ and topic branch:
 ```bash
 just fork-draft <name> issue <owner/repo> "Title" path/to/body.md
 just fork-draft <name> pr <owner/repo> "Title" path/to/body.md <base> <branch>
-just fork-approve <name> issue   # or pr <branch>: prints and approves the exact fields
-just fork-post <name> issue      # or pr <branch>: the only command that posts it
+just fork-draft <name> comment <number> "" path/to/body.md
+just fork-approve <name> issue   # or pr <branch>, comment <number>: prints and approves the exact fields
+just fork-post <name> issue      # or pr <branch>, comment <number>: the only command that posts it
 ```
+
+A `comment` is a reply on an existing upstream issue or pull request. Its target
+is the number; the repository is the fork's recorded upstream, which must be an
+`owner/repo` address, and is part of the approved text. A comment has no title,
+so the title is `""` (anything else is refused). Each number keeps its own draft,
+`drafts/comment-<number>.json`, and `fork-post` sends it to
+`repos/<owner>/<repo>/issues/<number>/comments`, which GitHub also uses for a
+pull request's conversation.
 
 A pull request goes from your fork into the upstream, so its head is
 `<fork-owner>:<branch>`. `fork-draft` reads the owner from the fork's `origin`
@@ -220,7 +237,7 @@ name the branches when there are several. An old single `drafts/pr.json` is
 moved to its branch name once and must be approved again.
 
 Approval covers every recorded field as one exact text. Changing even one
-character of the target, title, body, base, branch or head makes `fork-post`
+character of the target, title, body, base, branch, head or repository makes `fork-post`
 refuse; read and approve the changed draft again. A worker cannot approve, post
 or push. The draft and approval stay in `brain/forks/<name>/drafts/`, never in
 the fork.

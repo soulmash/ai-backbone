@@ -255,7 +255,7 @@ ci-init lang="":
     src=""
     if [ -n "$(just _is-backbone)" ]; then src="$root"; else src=$(just _backbone 2>/dev/null) || true; fi
     if [ "$code" != "." ]; then cd "$code"; fi
-    export JUST_JUSTFILE="$root/Justfile" JUST_WORKING_DIRECTORY="$root"
+    export JUST_JUSTFILE="$(cygpath -m "$root/Justfile" 2>/dev/null || printf %s "$root/Justfile")" JUST_WORKING_DIRECTORY="$(cygpath -m "$root" 2>/dev/null || printf %s "$root")"
     # `just ci-init image`: not a language but the delivery after the checks
     # (spec 026). A recipe of its own would have been the 41st a new project
     # lists; it is a kind of check written once, like the others here.
@@ -298,7 +298,7 @@ ci-init lang="":
         echo "  warn    image.yml waits for a workflow named checks, and there is none yet -> just ci-init"
       fi
       echo
-      just --working-directory "$PWD" ci-check || true
+      just --working-directory "$(pwd -W 2>/dev/null || pwd)" ci-check || true
       echo
       echo "The server pulls the image, tagged by commit; GitHub never holds a key to it:"
       echo "  docker pull ghcr.io/<owner>/<repo>:<commit>"
@@ -412,7 +412,7 @@ ci-init lang="":
       fi
     fi
     echo
-    just --working-directory "$PWD" ci-check || true
+    just --working-directory "$(pwd -W 2>/dev/null || pwd)" ci-check || true
     echo
     # What a run costs, said once, here, because nothing on GitHub says it until
     # the month's minutes are gone: a project on this backbone used 2,000 of them
@@ -486,6 +486,8 @@ doctor:
     check prek     "uv tool install prek"                                         || missing=1
     # RustSec's own reader (n-2ed2cf). The pin is the cargo-audit row.
     check cargo-audit "cargo install cargo-audit --version 0.23.0 --locked"      || missing=1
+    bwrap_problem=$(just _sandbox bwrap-problem)
+    if [ -n "$bwrap_problem" ]; then echo "  warn  $bwrap_problem"; fi
     # Spec 045: the same pinned package says whether its Chromium is installed.
     if just _browser executable >/dev/null 2>&1; then
       echo "  ok    Chromium (Playwright)"
@@ -636,7 +638,7 @@ doctor:
     # core.just has no delegate recipe. A bare `just` would search this folder,
     # whose justfile is the one that does not have the recipe, so the call names
     # the file that is running.
-    just --justfile "{{justfile()}}" --working-directory "$PWD" _delegate-fallback 2>/dev/null | while IFS= read -r line; do
+    just --justfile "{{justfile()}}" --working-directory "$(pwd -W 2>/dev/null || pwd)" _delegate-fallback 2>/dev/null | while IFS= read -r line; do
       [ -n "$line" ] || continue
       echo "  warn  $line"
     done
@@ -1164,12 +1166,29 @@ sync-rules:
 tools-update:
     #!/usr/bin/env bash
     set -uo pipefail
+    upgrade_uv_tool() {
+      local package="$1" output
+      output=$(uv tool upgrade "$package" ${pyarg[@]+"${pyarg[@]}"} 2>&1)
+      # uv keeps exact install pins and tells us when to replace them.
+      case "$output" in
+        *"installed with an exact version pin"*) uv tool install "${package}@latest" ${pyarg[@]+"${pyarg[@]}"} 2>&1 | tail -1 ;;
+        *) printf '%s\n' "$output" | tail -1 ;;
+      esac
+    }
+    # On native Windows a tool built on uv's own CPython can fail with "os error
+    # 448 ... untrusted mount point" (issue #60), so the tools are built on the
+    # system Python `_py` finds, in the Windows form uv reads. None found: as before.
+    pyarg=()
+    case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*)
+      py=$(UV_PYTHON_PREFERENCE=only-system just -f "{{justfile()}}" -d . _py 2>/dev/null || true)
+      case "$py" in /*|[A-Za-z]:*) if command -v cygpath >/dev/null 2>&1; then py=$(cygpath -w "$py"); fi; pyarg=(--python "$py") ;; esac ;;
+    esac
     if command -v uv >/dev/null 2>&1; then
-      uv tool upgrade prek 2>&1 | tail -1
-      uv tool upgrade graphifyy 2>&1 | tail -1
+      upgrade_uv_tool prek
+      upgrade_uv_tool graphifyy
       # On Linux just came through uv (setup.sh: rust-just) and brew is not there
-      # to move it; a pinned install stays pinned, which is uv's rule.
-      case "$(uv tool list 2>/dev/null)" in *rust-just*) uv tool upgrade rust-just 2>&1 | tail -1 ;; esac
+      # to move it.
+      case "$(uv tool list 2>/dev/null)" in *rust-just*) upgrade_uv_tool rust-just ;; esac
     else
       echo "uv missing -> curl -LsSf https://astral.sh/uv/install.sh | sh"
     fi
@@ -1481,7 +1500,7 @@ session-start:
     # would search there and never reach the body. The file that is running has
     # the recipes, so the call names it.
     # Where it was typed, for a group or forks shell's repository (spec 048).
-    out=$(env AI_BACKBONE_SESSION_FROM="{{invocation_directory()}}" just --justfile "{{justfile()}}" --working-directory "$PWD" _session-start-body 2>&1 || true)
+    out=$(env AI_BACKBONE_SESSION_FROM="{{invocation_directory()}}" just --justfile "{{justfile()}}" --working-directory "$(pwd -W 2>/dev/null || pwd)" _session-start-body 2>&1 || true)
     if [ "${#out}" -gt 9500 ]; then
       printf '%s\n' "${out:0:9500}"
       echo; echo "(cut at 9,500 characters: an agent is shown at most 10,000 of this; what is missing is in the files named above)"
@@ -1493,7 +1512,7 @@ _session-start-body:
     #!/usr/bin/env bash
     set -uo pipefail
     code=$(just _code-dir)
-    layout=$(just --justfile "{{justfile()}}" --working-directory "$PWD" _layout)
+    layout=$(just --justfile "{{justfile()}}" --working-directory "$(pwd -W 2>/dev/null || pwd)" _layout)
     if [ "$layout" = group ]; then just _group-init; fi
     # First, because it is what an agent must know before it starts anything:
     # about how much of the week is used, and how many subagents it may start
@@ -1511,8 +1530,70 @@ _session-start-body:
     # why that result is old.
     if [ "$layout" = single ] && [ -f docs/upstream.toml ] && [ -f .ai-backbone/upstream.py ]; then
       fresh=$("$(just _py)" .ai-backbone/upstream.py --freshness 2>&1) || fresh="${fresh:+$fresh$'\n'}upstream: could not run -> just upstream"
-      if [ -n "$fresh" ]; then printf '\n%s\n' "$fresh"; fi
     fi
+    # n-92059d: the project's own freshness lines. A Justfile recipe named
+    # freshness-extra (a server's upgradable packages, a pending reboot, image
+    # tags against their pins) prints inside the block, same rule: a line that
+    # says Behind is the first job. No recipe: nothing runs, nothing prints.
+    # Ten seconds at most (AI_BACKBONE_FRESHNESS_EXTRA_SECONDS lowers it for the
+    # self-test). No GNU timeout on macOS, so a small python launcher runs the
+    # recipe in its own process group (a job object tree on Windows) and, at the
+    # deadline, kills the whole group and waits for it: nothing the recipe
+    # started can go on working after session-start has moved on. A failing or
+    # slow recipe is one line and the session goes on.
+    fxout=""
+    if [ "$layout" = single ] && just --summary 2>/dev/null | tr ' ' '\n' | grep -qx freshness-extra; then
+      # mktemp makes the file private and fresh. If it cannot, the recipe is
+      # skipped: a guessable fallback name could be a symlink to someone's file.
+      if fx=$(mktemp 2>/dev/null) && [ -n "$fx" ]; then
+        "$(just _py)" - "$fx" "${AI_BACKBONE_FRESHNESS_EXTRA_SECONDS:-10}" <<'PY' 2>/dev/null
+    import os, subprocess, sys
+    out, secs = sys.argv[1], float(sys.argv[2])
+    win = os.name == "nt"
+    with open(out, "wb") as f:
+        kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if win else {"start_new_session": True}
+        p = subprocess.Popen(["just", "freshness-extra"], stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **kw)
+        try:
+            sys.exit(1 if p.wait(timeout=secs) else 0)
+        except subprocess.TimeoutExpired:
+            if win:
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+            else:
+                import signal
+                try:
+                    os.killpg(p.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            p.wait()
+            sys.exit(124)
+    PY
+        fxrc=$?
+        case "$fxrc" in
+          0) fxout=$(head -c 4000 "$fx") ;;
+          124) fxout="freshness-extra: no answer in ${AI_BACKBONE_FRESHNESS_EXTRA_SECONDS:-10} seconds, stopped -> just freshness-extra" ;;
+          *) fxout="freshness-extra: failed -> just freshness-extra" ;;
+        esac
+        rm -f "$fx"
+      else
+        fxout="freshness-extra: skipped, no temporary file could be made -> just freshness-extra"
+      fi
+    fi
+    # The built-in block ends in "First job: ...". A project line that says
+    # Behind (not "Behind: nothing") is a first job too, so the summary has to
+    # agree: when the built-in one says none, the project's line replaces it.
+    fxbehind=$(printf '%s\n' "$fxout" | grep -m1 -E '^Behind:' | grep -viE '^Behind: *nothing *$' || true)
+    if [ -n "${fresh:-}" ]; then
+      if [ -n "$fxbehind" ] && [ "$(printf '%s\n' "$fresh" | tail -n 1)" = "First job: none" ]; then
+        fresh=$(printf '%s\n' "$fresh" | sed '$d')
+      else
+        fxbehind=""
+      fi
+      printf '\n%s\n' "$fresh"
+    elif [ -n "$fxout" ]; then
+      printf '\n=== FRESHNESS (project) ===\n'
+    fi
+    if [ -n "$fxout" ]; then printf '%s\n' "$fxout"; fi
+    if [ -n "$fxbehind" ]; then echo "First job: the project's own line above (${fxbehind})"; fi
     # n-058e8b: only the desk prints the machine's list. Any other checkout
     # stays quiet. The mark is local git config, set by the installer.
     if [ "$(git config --local --get ai-backbone.desk 2>/dev/null || true)" = "true" ]; then
@@ -1532,7 +1613,7 @@ _session-start-body:
     # the copy that has it, about the folder we are in. Nothing is written there.
     # A bare `just` would read the checkout's own justfile, which is the one
     # without the recipe.
-    just --justfile "{{justfile()}}" --working-directory "$PWD" _delegate-fallback 2>/dev/null || true
+    just --justfile "{{justfile()}}" --working-directory "$(pwd -W 2>/dev/null || pwd)" _delegate-fallback 2>/dev/null || true
     # In the backbone, local main and cloud follow GitHub (spec 017). A
     # fast-forward moves them. Ahead or still behind is said. Offline: quiet.
     if [ -n "$(just _is-backbone)" ] && [ -z "${AI_BACKBONE_OFFLINE:-}" ] \
@@ -1601,7 +1682,24 @@ _session-start-body:
           ''|*[!0-9]*) ;;
           *)
             if [ "$ahead" -ge 10 ]; then
-              echo "Publish: main is $ahead commits ahead of origin/main, and publish-on-save is off. Fix: git config ai-backbone.publish-on-save true; just publish"
+              # n-842b0b: in a group shell a bare `just publish` sends one
+              # project and the shell stays ahead; `just publish shell` sends it.
+              # `just publish shell` sends the checked-out branch, and a project
+              # named shell takes the name first, so it is named only when it
+              # will send main of the shell itself.
+              pubcmd="just publish"
+              pubnote=""
+              if [ "$(just _layout)" = group ]; then
+                gnames=$(just _group-names 2>/dev/null || true)
+                if grep -qxF shell <<<"$gnames" || git -C repos/shell rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+                  pubnote=" (a project is named shell, so 'just publish shell' sends that project, not this shell)"
+                elif [ "$(git symbolic-ref -q --short HEAD 2>/dev/null || true)" != main ]; then
+                  pubnote=" (sends one project; to send this shell's main: git switch main, then just publish shell)"
+                else
+                  pubcmd="just publish shell"
+                fi
+              fi
+              echo "Publish: main is $ahead commits ahead of origin/main, and publish-on-save is off. Fix: git config ai-backbone.publish-on-save true; $pubcmd$pubnote"
             fi
             ;;
         esac
@@ -1657,7 +1755,7 @@ _session-start-body:
       ' docs/specs/*.md
     fi
     # Spec 042: a weekly review that is due is one line under the specs.
-    if [ "$layout" = single ]; then just --justfile "{{justfile()}}" --working-directory "$PWD" _review-due 2>/dev/null || true; fi
+    if [ "$layout" = single ]; then just --justfile "{{justfile()}}" --working-directory "$(pwd -W 2>/dev/null || pwd)" _review-due 2>/dev/null || true; fi
     # n-fabf4b: a committed map many commits behind HEAD is refreshed here.
     # Fewer than 40 stays a date. The recipe prints nothing when it does not act.
     mapline=$(just _map-if-stale 2>/dev/null || true)
@@ -1689,7 +1787,7 @@ _session-start-body:
       echo "$mapline"
     elif [ -f "$code/graphify-out/GRAPH_REPORT.md" ]; then
       echo "Code map: $(date -r "$code/graphify-out/GRAPH_REPORT.md" '+%Y-%m-%d %H:%M')"
-    elif [ -n "$(just --justfile "{{justfile()}}" --working-directory "$PWD/$code" _has-code 2>/dev/null)" ]; then
+    elif [ -n "$(just --justfile "{{justfile()}}" --working-directory "$(pwd -W 2>/dev/null || pwd)/$code" _has-code 2>/dev/null)" ]; then
       echo "Code map: none -> just update-map"
     else
       echo "Code map: nothing to map yet"
@@ -2065,7 +2163,7 @@ delegate task="" fork-task="": (_requires-wsl "delegate")
     #!/usr/bin/env bash
     set -euo pipefail
     task="${1:-}"
-    layout=$(just --justfile "{{justfile()}}" --working-directory "$PWD" _layout)
+    layout=$(just --justfile "{{justfile()}}" --working-directory "$(pwd -W 2>/dev/null || pwd)" _layout)
     if [ "$layout" = forks ]; then
       fork_name="$task"; task="${2:-}"
       if [ -z "$fork_name" ] || [ -z "$task" ]; then echo "refuses: in a forks shell, say just delegate <fork-name> \"<task>\""; exit 1; fi
@@ -2198,7 +2296,7 @@ delegate task="" fork-task="": (_requires-wsl "delegate")
       on|off) ;;
       *) echo "refuses: DELEGATE_SANDBOX must be on or off"; exit 1 ;;
     esac
-    sandbox_just() { just --justfile "{{justfile()}}" --working-directory "$PWD" _sandbox "$@"; }
+    sandbox_just() { just --justfile "{{justfile()}}" --working-directory "$(pwd -W 2>/dev/null || pwd)" _sandbox "$@"; }
     sandbox_tool=""
     sandbox_profile=""
     sandbox_tmp=""
@@ -2219,7 +2317,7 @@ delegate task="" fork-task="": (_requires-wsl "delegate")
     # the default while it runs. Say the job is running before those checks,
     # or that refusal never fires (no worktree, spec 034).
     top=$(git rev-parse --show-toplevel)
-    dir=$(just --justfile "{{justfile()}}" --working-directory "$PWD" _delegate-dir "$top")
+    dir=$(just --justfile "{{justfile()}}" --working-directory "$(pwd -W 2>/dev/null || pwd)" _delegate-dir "$top")
     lock="$dir/running"
     if [ -f "$lock/pid" ]; then
       pid=$(cat "$lock/pid" 2>/dev/null || true)
@@ -2335,7 +2433,7 @@ delegate task="" fork-task="": (_requires-wsl "delegate")
       done
     fi
     top=$(git rev-parse --show-toplevel)
-    dir=$(just --justfile "{{justfile()}}" --working-directory "$PWD" _delegate-dir "$top")
+    dir=$(just --justfile "{{justfile()}}" --working-directory "$(pwd -W 2>/dev/null || pwd)" _delegate-dir "$top")
     lock="$dir/running"
     registry="$HOME/.cache/ai-backbone/delegate"
     disk_floor=${DELEGATE_DISK_FLOOR_GB:-60}
@@ -2371,7 +2469,7 @@ delegate task="" fork-task="": (_requires-wsl "delegate")
     # one that finds another cargo holds a slot from start to end instead.
     slot_bin=""
     slot_whole=0
-    build_slot() { DELEGATE_BUILD_CAP="$build_cap" just --justfile "{{justfile()}}" --working-directory "$PWD" _build-slot "$@"; }
+    build_slot() { DELEGATE_BUILD_CAP="$build_cap" just --justfile "{{justfile()}}" --working-directory "$(pwd -W 2>/dev/null || pwd)" _build-slot "$@"; }
     if [ "$rust_job" -eq 1 ]; then
       slot_bin=$(build_slot)
       if [ "$worker" != claude ]; then
@@ -2517,7 +2615,7 @@ delegate task="" fork-task="": (_requires-wsl "delegate")
       [ -n "${sccache_shared:-}" ] || return 0
       local port=$sccache_shared
       sccache_shared=""
-      just --justfile "{{justfile()}}" --working-directory "$PWD" _sccache-stable "$port" >/dev/null 2>&1 || true
+      just --justfile "{{justfile()}}" --working-directory "$(pwd -W 2>/dev/null || pwd)" _sccache-stable "$port" >/dev/null 2>&1 || true
     }
     stop_delegate_sccache() {
       [ -n "${sccache_port:-}" ] || return 0
@@ -3243,6 +3341,7 @@ delegate task="" fork-task="": (_requires-wsl "delegate")
       "Run long commands in the foreground. A background task is stopped when the turn ends." \
       "Wait on a long command until it ends; never poll its log or process in a loop (sleep, tail, ps, pgrep, Poll)." \
       "Send long test and walk output (just e2e, just test) to a file and read only the summary." \
+      "A timing test (sleep, elapsed time, a deadline) that fails inside the job may be background scheduling, not your change: macOS can run workers under taskpolicy -b, which wakes sleeps late. Before you chase it, run that test once on the default branch under the same conditions and compare; if it fails there too it is not your change. Name the test and the comparison in the report." \
       "$map_line" \
       "Start no sub-agent and no parallel task: other jobs share this machine and the weekly limit." \
       "Never run just publish, git push, just ship, or just deploy. Never call a server or GitHub. Never merge, rebase, or delete a branch." \
@@ -3532,7 +3631,7 @@ delegate task="" fork-task="": (_requires-wsl "delegate")
     # reach means no wrapper for this job: slower, never broken.
     if [ "$sandbox" = on ] && command -v sccache >/dev/null 2>&1 && [ "$(basename "${RUSTC_WRAPPER:-}")" = sccache ]; then
       sccache_machine=${SCCACHE_SERVER_PORT:-4226}
-      if just --justfile "{{justfile()}}" --working-directory "$PWD" _sccache-stable "$sccache_machine" \
+      if just --justfile "{{justfile()}}" --working-directory "$(pwd -W 2>/dev/null || pwd)" _sccache-stable "$sccache_machine" \
         && "${sandbox_run[@]}" perl -MIO::Socket::INET -e 'IO::Socket::INET->new(PeerAddr => "127.0.0.1", PeerPort => shift, Proto => "tcp", Timeout => 3) or exit 1' "$sccache_machine" >/dev/null 2>&1; then
         sccache_shared=$sccache_machine
         sccache_port=""
@@ -4334,6 +4433,23 @@ _sandbox *args:
     [ $# -gt 0 ] && shift
     case "$cmd" in
       tool) tool ;;
+      bwrap-problem)
+        # The probe's own error decides the advice: AppArmor is named only when
+        # the restriction is on and bubblewrap said it was refused a user
+        # namespace; any other failure is reported with what bubblewrap said.
+        if [ "$(tool)" = bwrap ] && ! bwrap_err=$(bwrap --ro-bind / / true 2>&1 >/dev/null); then
+          bwrap_err=$(printf '%s\n' "$bwrap_err" | grep -v '^[[:space:]]*$' | head -n 1)
+          if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ] \
+            && printf '%s\n' "$bwrap_err" | grep -qiE 'uid map|gid map|RTM_NEWADDR|new namespace|unshare'; then
+            echo 'AppArmor (kernel.apparmor_restrict_unprivileged_userns=1) blocks bubblewrap user namespaces.' \
+              'In /etc/apparmor.d/bwrap, put abi <abi/4.0>, and include <tunables/global> on separate lines, followed by' \
+              'profile bwrap /usr/bin/bwrap flags=(unconfined) { userns, include if exists <local/bwrap> }' \
+              'with the two rules on separate lines. Load it with sudo apparmor_parser -r /etc/apparmor.d/bwrap'
+          else
+            echo "bubblewrap could not start a sandbox (bwrap --ro-bind / / true failed: ${bwrap_err:-no error text})"
+          fi
+        fi
+        ;;
       profile)
         [ $# -ge 1 ] || die "_sandbox profile <out> --repo <dir> ..."
         out=$1; shift
@@ -4345,7 +4461,7 @@ _sandbox *args:
           *) die "no operating-system sandbox here: macOS needs /usr/bin/sandbox-exec, Linux needs bubblewrap (bwrap). Install it, or set DELEGATE_SANDBOX=off to run this worker unsandboxed" ;;
         esac
         ;;
-      *) die "_sandbox tool | profile <out> --repo <dir> ..." ;;
+      *) die "_sandbox tool | bwrap-problem | profile <out> --repo <dir> ..." ;;
     esac
 
 # The TCP listeners on this machine, one per line as "<pid> <command> <port>".
@@ -4397,7 +4513,7 @@ _walk-lock *cmd:
     lock=${AI_BACKBONE_WALK_LOCK:-${tmpd%/}/ai-backbone-walk.lock}
     repo=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
     repo=$(cd "$repo" && pwd -P)
-    listeners() { just --justfile "{{justfile()}}" --working-directory "$PWD" _listeners "$@"; }
+    listeners() { just --justfile "{{justfile()}}" --working-directory "$(pwd -W 2>/dev/null || pwd)" _listeners "$@"; }
     me=$$
     said=""
     while ! mkdir "$lock" 2>/dev/null; do
@@ -4511,7 +4627,7 @@ delegate-status:
       fi
     fi
     top=$(git rev-parse --show-toplevel)
-    dir=$(just --justfile "{{justfile()}}" --working-directory "$PWD" _delegate-dir "$top")
+    dir=$(just --justfile "{{justfile()}}" --working-directory "$(pwd -W 2>/dev/null || pwd)" _delegate-dir "$top")
     lock="$dir/running"
     if [ -f "$lock/pid" ]; then
       pid=$(cat "$lock/pid" 2>/dev/null || true)
@@ -4611,7 +4727,7 @@ delegate-accept branch="": (_requires-wsl "delegate-accept")
     # job. A running job's hook is never removed or skipped, and nothing else
     # changes until that is known.
     top=$(git rev-parse --show-toplevel)
-    lock="$(just --justfile "{{justfile()}}" --working-directory "$PWD" _delegate-dir "$top")/running"
+    lock="$(just --justfile "{{justfile()}}" --working-directory "$(pwd -W 2>/dev/null || pwd)" _delegate-dir "$top")/running"
     if [ -f "$lock/pid" ]; then
       pid=$(cat "$lock/pid" 2>/dev/null || true)
       if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
@@ -4634,7 +4750,7 @@ delegate-accept branch="": (_requires-wsl "delegate-accept")
       hp=$(git -C "$repo" config --worktree --get core.hooksPath 2>/dev/null || true)
       case "$hp" in
         "$HOME/.cache/ai-backbone/delegate/"*.hooks|*ai-backbone/delegate/*.hooks|*ai-backbone\\delegate\\*.hooks)
-          lockdir="$(just --justfile "{{justfile()}}" --working-directory "$PWD" _delegate-dir "$(git -C "$repo" rev-parse --show-toplevel)")/running"
+          lockdir="$(just --justfile "{{justfile()}}" --working-directory "$(pwd -W 2>/dev/null || pwd)" _delegate-dir "$(git -C "$repo" rev-parse --show-toplevel)")/running"
           pid=$(cat "$lockdir/pid" 2>/dev/null || true)
           if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
             git -C "$repo" config --worktree --unset core.hooksPath || true
@@ -4950,7 +5066,7 @@ delegate-accept branch="": (_requires-wsl "delegate-accept")
     echo "accepted $branch onto $onto"
     # The code map of the checkout that now holds the work, in the background.
     if [ -n "$onto_wt" ]; then
-      just --justfile "{{justfile()}}" --working-directory "$PWD" _map-after "$onto_wt" "$accept_from" "refs/heads/$onto" || true
+      just --justfile "{{justfile()}}" --working-directory "$(pwd -W 2>/dev/null || pwd)" _map-after "$onto_wt" "$accept_from" "refs/heads/$onto" || true
     fi
     # The project's vault, after the accept has succeeded. One line. A copy
     # that cannot be written does not fail the accept (n-a931f8).
@@ -5045,14 +5161,15 @@ fleet *args: (_requires-wsl "fleet")
 
 # The fleet's timers (spec 050): the dispatcher and the system monitor every
 # minute and the quota governor every five, for this user, as launchd agents in
-# ~/Library/LaunchAgents on macOS or systemd user services and timers in
-# ~/.config/systemd/user on Linux. Running it again rewrites only
+# ~/Library/LaunchAgents on macOS, systemd user services and timers in
+# ~/.config/systemd/user on Linux, or Task Scheduler tasks on Windows (Git Bash,
+# issue #28) whose scripts sit in the fleet's state. Running it again rewrites only
 # what changed. It prints each file it wrote and where the logs go; the list
 # of files is kept in the fleet's state, for fleet-uninstall.
-# The fleet's timers: dispatcher and monitor every minute, quota governor every 5 (launchd or systemd) · just fleet-install
+# The fleet's timers: dispatcher and monitor every minute, quota governor every 5 (launchd, systemd or Task Scheduler) · just fleet-install
 [group('session')]
 [no-exit-message]
-fleet-install: (_requires-wsl "fleet-install")
+fleet-install:
     #!/usr/bin/env bash
     set -uo pipefail
     export FLEET_CONF="${FLEET_CONF:-$PWD/.ai-backbone/fleet.conf}"
@@ -5063,7 +5180,7 @@ fleet-install: (_requires-wsl "fleet-install")
 # Removes the fleet's timers, exactly what fleet-install wrote · just fleet-uninstall
 [group('session')]
 [no-exit-message]
-fleet-uninstall: (_requires-wsl "fleet-uninstall")
+fleet-uninstall:
     #!/usr/bin/env bash
     set -uo pipefail
     exec bash .ai-backbone/fleet.sh uninstall
@@ -5371,7 +5488,7 @@ fork-rules-ack name:
     set -euo pipefail
     "$(just _py)" .ai-backbone/forks.py rules-ack "$1"
 
-# Record an issue or pull-request draft; the body file supplies the exact text.
+# Record an issue, pull-request or comment draft; the body file supplies the exact text.
 [group('session')]
 [positional-arguments]
 fork-draft name kind target title body-file base="" branch="":
@@ -5404,13 +5521,25 @@ fork-post name kind branch="":
 # The separately approved remote write for one fork, after rules and content scans.
 [group('safety')]
 [positional-arguments]
-fork-push name:
+fork-push name branch="":
     #!/usr/bin/env bash
     set -euo pipefail
     if [ -n "${AI_BACKBONE_FORK_WORKER:-}" ]; then echo "Not sent: a worker can never push."; exit 1; fi
     dir="repos/$1"
-    "$(just _py)" .ai-backbone/forks.py rules-check "$1"
     just _shell-hooks "$dir"
+    if [ -n "${2:-}" ]; then
+      # A named branch goes out without a checkout: the scan reads that branch's range.
+      case "$2" in
+        delegate/*) echo "Not sent: accept the delegate branch before pushing it."; exit 1 ;;
+      esac
+      git -C "$dir" show-ref -q --verify "refs/heads/$2" || { echo "Not sent: $dir has no local branch $2."; exit 1; }
+      "$(just _py)" .ai-backbone/forks.py rules-check "$1" "$2"
+      just _publish-scan "$dir" range "$2"
+      git -C "$dir" push -q -u origin "refs/heads/$2" --follow-tags
+      echo "  fork $1 ($2) -> origin"
+      exit 0
+    fi
+    "$(just _py)" .ai-backbone/forks.py rules-check "$1"
     just _publish-scan "$dir" range
     branch=$(git -C "$dir" symbolic-ref -q --short HEAD 2>/dev/null || true)
     case "$branch" in
@@ -5501,6 +5630,30 @@ save msg *paths:
     # is read from the folder `just` was typed in, as the person meant it.
     paths=()
     for p in "$@"; do case "$p" in /*|[A-Za-z]:*) paths+=("$p") ;; *) paths+=("{{invocation_directory()}}/$p") ;; esac; done
+    named=${#paths[@]}
+    # Nothing new for a project, while the shell holds changes that no project
+    # save takes (src/ and the other files at its root, n-c1dac2): saying
+    # "nothing new" there reads as "all saved", and the changes sat unsaved.
+    nothing_new() {
+      if [ -n "$group_name" ] && [ "$named" -eq 0 ]; then
+        outside=$(git status --short --untracked-files=all 2>/dev/null || true)
+        if [ -n "$outside" ]; then
+          echo "Nothing new to save for $group_name. The shell has other changes that a project save does not take: $(wc -l <<< "$outside" | tr -d ' ') file(s)"
+          head -10 <<< "$outside" | sed 's/^/    /'
+          # `shell` names the shell's own files only when no project is called
+          # shell (the routing above gives that project the name): then the
+          # hint would commit the project and leave these files unsaved.
+          if printf '%s\n' "$names" | grep -qxF shell || git -C repos/shell rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+            echo "  A project here is named shell, so 'just save shell' saves that project, not these files."
+            echo "  Save the shell's files by path with git: git add -- <path> && git commit -m \"<message>\" -- <path>"
+          else
+            echo "  Save them with: just save shell \"<message>\""
+          fi
+          return 0
+        fi
+      fi
+      just _msg nothing-new
+    }
     # A shell (spec 047): the code is saved in the history of repo/, the
     # notes, specs and docs in the shell's own, with the same message. Named
     # paths go where they are. The code first: a refused code save stops the
@@ -5557,11 +5710,11 @@ save msg *paths:
                           AGENTS.md CLAUDE.md GEMINI.md Justfile .gitignore docs/upstream.toml docs/rules; do
           if [ -n "$(git status --porcelain -- "$shell_path" 2>/dev/null)" ]; then paths+=("$PWD/$shell_path"); fi
         done
-        if [ ${#paths[@]} -eq 0 ]; then shell_send; exit 0; fi
+        if [ ${#paths[@]} -eq 0 ]; then if [ -n "$repo_saved" ]; then shell_send; else nothing_new; fi; exit 0; fi
         rest=("${paths[@]}")
       fi
       if [ ${#paths[@]} -gt 0 ]; then
-        if [ ${#rest[@]} -eq 0 ]; then if [ -n "$repo_saved" ]; then shell_send; else just _msg nothing-new; fi; exit 0; fi
+        if [ ${#rest[@]} -eq 0 ]; then if [ -n "$repo_saved" ]; then shell_send; else nothing_new; fi; exit 0; fi
         paths=("${rest[@]}")
       fi
     fi
@@ -5584,7 +5737,7 @@ save msg *paths:
     fi
     stage
     if [ ${#paths[@]} -gt 0 ]; then quiet() { git diff --cached --quiet -- "${paths[@]}"; }; else quiet() { git diff --cached --quiet; }; fi
-    if quiet; then if [ -n "$repo_saved" ]; then shell_send; else just _msg nothing-new; fi; exit 0; fi
+    if quiet; then if [ -n "$repo_saved" ]; then shell_send; else nothing_new; fi; exit 0; fi
     # Messages start with the kind of change. A plain message gets "chore: ".
     if ! printf '%s' "$msg" | grep -qE '^(feat|fix|docs|chore|test|refactor|style|perf|build|ci|revert)(\([^)]*\))?!?: '; then
       msg="chore: $msg"
@@ -6050,8 +6203,10 @@ _publish-scan dir mode arg="":
     if g remote get-url upstream >/dev/null 2>&1; then public=(--remotes=upstream); fi
     case "$mode" in
       range)
-        { g log --reverse "${diffs[@]}" "$fmt" HEAD --not --remotes=origin ${public[@]+"${public[@]}"}
-          printf '\001B\n%s\n' "$(g symbolic-ref -q --short HEAD 2>/dev/null || true)"
+        # An arg names a branch to scan instead of the checked-out HEAD (fork-push <name> <branch>).
+        tip=HEAD; [ -z "$arg" ] || tip="refs/heads/$arg"
+        { g log --reverse "${diffs[@]}" "$fmt" "$tip" --not --remotes=origin ${public[@]+"${public[@]}"}
+          printf '\001B\n%s\n' "${arg:-$(g symbolic-ref -q --short HEAD 2>/dev/null || true)}"
           # --follow-tags also sends a new annotated tag on an old commit. Ask
           # the remote which tag objects it has, so only tags that can leave are
           # read; if it cannot answer, every reachable annotated tag is scanned.
@@ -6059,7 +6214,7 @@ _publish-scan dir mode arg="":
             g ls-remote --tags origin > "$remote" 2>/dev/null || : > "$remote"
             while read -r ref object target; do
               [ -n "$target" ] || continue
-              g merge-base --is-ancestor "$target" HEAD 2>/dev/null || continue
+              g merge-base --is-ancestor "$target" "$tip" 2>/dev/null || continue
               if awk -v object="$object" -v ref="$ref" '$1 == object && $2 == ref { found=1 } END { exit !found }' "$remote"; then continue; fi
               tag_message "$ref"
             done < <(g for-each-ref --format='%(refname) %(objectname) %(*objectname)' refs/tags)
@@ -6277,7 +6432,7 @@ _shell-hooks dir="":
       f="$hooks/$h"
       if [ -f "$f" ] && [ "$(cat "$f")" = "$body" ]; then continue; fi
       if [ -f "$f" ] && ! grep -qE 'ai-backbone spec 04[78]' "$f"; then mv "$f" "$f.before-shell"; fi
-      printf '%s\n' "$body" > "$f"; chmod +x "$f"
+      printf '%s\n' "$body" > "$f.new.$$"; chmod +x "$f.new.$$"; mv -f "$f.new.$$" "$f"
     done
     # Spec 049: after every commit the repository's code map is refreshed in
     # the background; the commit never waits for it and never fails by it.
@@ -6291,7 +6446,7 @@ _shell-hooks dir="":
     f="$hooks/post-commit"
     if ! { [ -f "$f" ] && [ "$(cat "$f")" = "$body" ]; }; then
       if [ -f "$f" ] && ! grep -qE 'ai-backbone spec 049' "$f"; then mv "$f" "$f.before-shell"; fi
-      printf '%s\n' "$body" > "$f"; chmod +x "$f"
+      printf '%s\n' "$body" > "$f.new.$$"; chmod +x "$f.new.$$"; mv -f "$f.new.$$" "$f"
     fi
 
 # What a group repository's hook stubs run in the shell (spec 048): the same
@@ -6928,7 +7083,7 @@ ci run="":
     code=$(just _code-dir)
     if [ "$code" != "." ]; then
       cd "$code"
-      export JUST_JUSTFILE="$root/Justfile" JUST_WORKING_DIRECTORY="$PWD"
+      export JUST_JUSTFILE="$(cygpath -m "$root/Justfile" 2>/dev/null || printf %s "$root/Justfile")" JUST_WORKING_DIRECTORY="$(cygpath -m "$PWD" 2>/dev/null || printf %s "$PWD")"
     fi
     if [ -z "$(just _is-repo)" ]; then echo "No git repo yet. Run: git init"; exit 0; fi
     if [ -z "$1" ] && ! compgen -G '.github/workflows/*.y*ml' >/dev/null; then
@@ -7154,7 +7309,7 @@ _map-if-stale:
     root=$PWD
     code=$(just _code-dir)
     if [ "$code" != "." ]; then cd "$code"; fi
-    export JUST_JUSTFILE="$root/Justfile" JUST_WORKING_DIRECTORY="$PWD"
+    export JUST_JUSTFILE="$(cygpath -m "$root/Justfile" 2>/dev/null || printf %s "$root/Justfile")" JUST_WORKING_DIRECTORY="$(cygpath -m "$PWD" 2>/dev/null || printf %s "$PWD")"
     map=graphify-out/GRAPH_REPORT.md
     if [ ! -f "$map" ]; then exit 0; fi
     git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 0
@@ -7203,6 +7358,10 @@ _map-refresh repo mode="":
     command -v graphify >/dev/null 2>&1 || exit 0
     cd "$1" 2>/dev/null || exit 0
     git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 0
+    # n-850bfc: a linked worktree (git-dir differs from git-common-dir) draws no
+    # map. The folder it left behind made `git worktree remove` fail with
+    # "Directory not empty"; the main checkout's map is the one agents read.
+    [ "$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" = "$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ] || exit 0
     out=graphify-out
     mkdir -p "$out" || exit 0
     # A project whose .gitignore already ignores the graph gets no line: with
@@ -7288,7 +7447,7 @@ update-map:
         grep -qxF '/graphify-out/' "$excl" 2>/dev/null || printf '/graphify-out/\n' >> "$excl"
       fi
     fi
-    export JUST_JUSTFILE="$root/Justfile" JUST_WORKING_DIRECTORY="$PWD"
+    export JUST_JUSTFILE="$(cygpath -m "$root/Justfile" 2>/dev/null || printf %s "$root/Justfile")" JUST_WORKING_DIRECTORY="$(cygpath -m "$PWD" 2>/dev/null || printf %s "$PWD")"
     if [ -z "$(just _has-code)" ]; then
       echo "No program code here yet. Nothing to map."
       echo "(The map is drawn from code. A site of HTML and CSS, or SQL files alone, never gets one.)"
@@ -8231,8 +8390,9 @@ freshness-sweep-install:
         support="$HOME/Library/Application Support/ai-backbone"
         mkdir -p "$support" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
         copy="$support/freshness-sweep.sh"
-        cp .ai-backbone/freshness-sweep.sh "$copy"
-        chmod +x "$copy"
+        cp .ai-backbone/freshness-sweep.sh "$copy.new.$$"
+        chmod +x "$copy.new.$$"
+        mv -f "$copy.new.$$" "$copy"
         label="ai-backbone.freshness-sweep"
         plist="$HOME/Library/LaunchAgents/$label.plist"
         printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
@@ -8267,8 +8427,9 @@ freshness-sweep-install:
         data="${XDG_DATA_HOME:-$HOME/.local/share}"
         mkdir -p "$data/ai-backbone" "$cfg/systemd/user" "$cfg/ai-backbone"
         copy="$data/ai-backbone/freshness-sweep.sh"
-        cp .ai-backbone/freshness-sweep.sh "$copy"
-        chmod +x "$copy"
+        cp .ai-backbone/freshness-sweep.sh "$copy.new.$$"
+        chmod +x "$copy.new.$$"
+        mv -f "$copy.new.$$" "$copy"
         unit="ai-backbone-freshness-sweep"
         timer="$cfg/systemd/user/$unit.timer"
         svc="$cfg/systemd/user/$unit.service"
@@ -8399,8 +8560,9 @@ vault-sweep-install: (_requires-wsl "vault-sweep-install")
     esac
     mkdir -p "$support" "$HOME/.claude"
     copy="$support/vault-sweep.sh"
-    cp .ai-backbone/vault-sweep.sh "$copy"
-    chmod +x "$copy"
+    cp .ai-backbone/vault-sweep.sh "$copy.new.$$"
+    chmod +x "$copy.new.$$"
+    mv -f "$copy.new.$$" "$copy"
     # The projects live beside the backbone, the same list `just projects` uses.
     root=$(just _backbone 2>/dev/null || true)
     if [ -z "$root" ]; then root=$(pwd -P); fi

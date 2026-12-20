@@ -79,6 +79,10 @@ With `WORKER` set to `grok`, `claude`, `opencode`, `kimi` or `agy`, this session
    under `just _walk-lock <command>`: one walk at a time on the machine, and
    the servers it started are closed when it ends.
    A red walk that passes alone is load: re-run it alone before calling it a bug.
+   A timing test that fails under the worker's background scheduling (macOS
+   `taskpolicy -b`) may not be caused by its change: run it once on the default
+   branch under the same conditions and compare. Changing priority alone can
+   hide a real regression.
 3. Read that. Then `just delegate-accept`, another `just delegate` with the
    fix and `DELEGATE_BASE` set to the delegate branch, or `just delegate-drop`.
    The fix runs on the same branch. A new branch would drop the first round's

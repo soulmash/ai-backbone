@@ -1,5 +1,5 @@
 ---
-status: approved
+status: done
 approved: 2026-11-25 (the maintainer: yes, with the recommended answers below)
 date: 2026-11-24
 priority: low (the maintainer, 2026-11-24: no hurry; built only when the worker lanes are otherwise idle)
@@ -129,7 +129,7 @@ answer below.
 - [x] With the governor fed a usage sample that leaves no room, no new job
       starts and a QUOTA-HOLD line is written; running jobs continue.
 - [x] A job with `effort=max` under a ceiling of `xhigh` runs at `xhigh`.
-- [ ] `self-test` covers the dispatcher's slot math, the governor's forecast
+- [x] `self-test` covers the dispatcher's slot math, the governor's forecast
       and the empty-gate refusal on the three CI systems.
       (2026-11-27: measured on this Mac (macOS 27.2.1, 2026-11-27) and
       ubuntu:24.04 in docker (2026-11-27, aarch64, setup.sh -y as checks.yml
@@ -151,7 +151,11 @@ answer below.
       `just self-test-lane fleet` 142 ok, 0 failed; `nice just self-test`
       1613 ok, 0 failed. Still missing, as above: a checks.yml run on
       ubuntu-latest and macos-latest, which needs a push this worker may not
-      make.)
+      make.
+      2026-12-17: checks.yml run 49942496149 on cloud 990ca51 (it holds
+      fleet-test.sh): suite (ubuntu-latest) 1991 ok, 0 failed and suite
+      (macos-latest) 1983 ok, 0 failed; both ran "the fleet (spec 050)",
+      with the empty-gate refusal, QUOTA-HOLD and the DAY-CAP slot checks ok.)
 - [x] `docs/` describe the fleet, the config and the job format.
       (2026-11-27: docs/fleet.md has the commands, where things live, the
       timers, the job format, a pass, a lane, effort, the governor, refill,

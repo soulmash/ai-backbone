@@ -3701,7 +3701,7 @@ check "session-start reads npm next to the RustSec check" \
 check "the backbone no longer watches grok" \
   "! grep -qx 'name = \"grok\"' '$root/docs/upstream.toml' && ! grep -qx 'source = \"pointer:https://x.ai/cli/stable\"' '$root/docs/upstream.toml' && ! grep -qx 'source = \"npm:@xai-official/grok\"' '$root/docs/upstream.toml'"
 check "and reads claude-code at the stable channel its doctor prints, not npm's newest" \
-  "grep -qx 'source = \"pointer:https://downloads.claude.ai/claude-code-releases/stable\"' '$root/docs/upstream.toml' && grep -qx 'pin = \"2.1.330\"' '$root/docs/upstream.toml' && ! grep -qx 'source = \"npm:@anthropic-ai/claude-code\"' '$root/docs/upstream.toml' && grep -q 'claude doctor' '$root/docs/upstream.toml'"
+  "grep -qx 'source = \"pointer:https://downloads.claude.ai/claude-code-releases/stable\"' '$root/docs/upstream.toml' && awk '/^\\[\\[watch\\]\\]/{w=0} \$0==\"name = \\\"claude-code\\\"\"{w=1} w&&/^pin = \"[0-9]+\\.[0-9]+\\.[0-9]+\"\$/{f=1} END{exit !f}' '$root/docs/upstream.toml' && ! grep -qx 'source = \"npm:@anthropic-ai/claude-code\"' '$root/docs/upstream.toml' && grep -q 'claude doctor' '$root/docs/upstream.toml'"
 check "the backbone's tool pins name a version for just, prek, graphify, uv, gitleaks and the actions" \
   "(for n in just prek graphify uv gitleaks; do awk -v n=\"\$n\" '/^\\[\\[watch\\]\\]/{w=0} \$0==\"name = \\\"\"n\"\\\"\"{w=1} w&&/^pin = \"[^\"]+\"\$/{f=1} END{exit !f}' '$root/docs/upstream.toml' || exit 1; done) && grep -qx 'pin = \"v7\"' '$root/docs/upstream.toml'"
 check "the backbone watches claude-code, and no longer grok, zed or the two ideas (they are references in the backbone's brain)" \
@@ -9510,7 +9510,7 @@ check "console window commands, profile safety, reuse, screenshots and close" \
   "node '$root/.ai-backbone/fixtures/browser-test.mjs'"
 grep '^SKIP console window:' "$tmp/check.out" || true
 check "doctor names missing Chromium and its one pinned install command" \
-  "says 'Chromium \(Playwright\) missing -> npx --yes playwright-core@1.65.1 install chromium' env PLAYWRIGHT_BROWSERS_PATH='$tmp/no-browser' just -f '$root/Justfile' doctor"
+  "says 'Chromium \(Playwright\) missing -> npx --yes playwright-core@1.66.1 install chromium' env PLAYWRIGHT_BROWSERS_PATH='$tmp/no-browser' just -f '$root/Justfile' doctor"
 
 fi
 if lane_wants shell; then

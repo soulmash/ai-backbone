@@ -1,5 +1,5 @@
 ---
-status: approved
+status: done
 approved: 2026-12-10 (the maintainer approved this cleanup by name in the task that started it)
 date: 2026-12-10
 ---

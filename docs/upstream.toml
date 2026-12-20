@@ -12,7 +12,7 @@ check = "recipe syntax, [group] attributes, whether --list output changed, and w
 [[watch]]
 name = "prek"
 source = "pypi:prek"
-pin = "0.6.0"
+pin = "0.6.1"
 why = "runs the git hooks: lint before a commit, and the secret scanner"
 check = "whether .pre-commit-config.yaml is still read the same way"
 
@@ -27,21 +27,21 @@ check = "new rules that would make an existing project's commit fail"
 [[watch]]
 name = "graphify"
 source = "pypi:graphifyy"
-pin = "0.9.128"
+pin = "0.9.131"
 why = "the code map an agent reads instead of the whole codebase"
 check = "whether the query commands or the output folder changed"
 
 [[watch]]
 name = "uv"
 source = "pypi:uv"
-pin = "0.13.13"
+pin = "0.14.0"
 why = "installs just, prek and graphify, and finds the Python the helpers run on"
 check = "whether `uv tool install`, `uv tool upgrade` and `uv python find` still answer the way setup.sh and _py read them"
 
 [[watch]]
 name = "playwright-core"
 source = "npm:playwright-core"
-pin = "1.65.1"
+pin = "1.66.1"
 why = "finds Playwright's Chromium and drives the signed-in console window over its loopback DevTools port"
 check = "the pinned Node floor, chromium.executablePath, connectOverCDP, keyboard input and screenshot behavior in .ai-backbone/browser.mjs and its fixture"
 
@@ -64,7 +64,7 @@ check = "what the new major drops or changes (fetch-depth, credentials, the Node
 [[watch]]
 name = "claude-code"
 source = "pointer:https://downloads.claude.ai/claude-code-releases/stable"
-pin = "2.1.330"
+pin = "2.1.352"
 why = "the other worker, and the session that reads these rules"
 check = "`claude doctor` says the installed version and `Auto-update channel`; point this at that channel, then read what SessionStart and the skills changed"
 
@@ -85,6 +85,6 @@ check = "what a headless run accepts, and whether the binary still answers `kimi
 [[watch]]
 name = "atlas"
 source = "github:bloodfeast/atlas"
-pin = "v0.10.0"
+pin = "v0.16.0"
 why = "not used: a source of ideas for the agent hooks (large tool output kept on disk under a handle with a digest, memory recalled by relevance, a token report)"
 check = "new ideas worth taking into the backbone's own hooks or session recipes"

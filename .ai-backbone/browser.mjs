@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 
-const version = "1.65.1";
+const version = "1.66.1";
 const install = `npx --yes playwright-core@${version} install chromium`;
 const require = createRequire(import.meta.url);
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

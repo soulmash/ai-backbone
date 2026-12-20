@@ -63,7 +63,7 @@ async function main() {
   const probe = spawnSync("just", ["_browser", "executable"], { cwd: root, env, encoding: "utf8", timeout: 130000 });
   if (probe.status !== 0) {
     console.log("SKIP console window: Playwright Chromium is not installed or its pinned package is unavailable offline.");
-    console.log("Install with: npx --yes playwright-core@1.65.1 install chromium");
+    console.log("Install with: npx --yes playwright-core@1.66.1 install chromium");
     return;
   }
 

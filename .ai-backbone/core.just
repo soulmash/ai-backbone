@@ -10709,6 +10709,34 @@ _no-project-names file="":
     names=$(just _sibling-names "$PWD"); [ -n "$names" ] || exit 0
     if [ -n "${1:-}" ]; then what="message"; stream() { cat "$1"; }
     else what="commit"; stream() { git diff --cached --name-only -M --diff-filter=ACR -- . ':!LICENSE'; git diff --cached -U0 --text -- . ':!LICENSE' | grep '^+' | grep -v '^+++ [ab]/'; }; fi
+    # A merge brings its other parent's lines and files along: against HEAD
+    # alone, a merge of cloud into a pull request's branch that resolved a
+    # conflict was refused for what cloud itself holds (n-c90b8e). With
+    # MERGE_HEAD there, only a name or a line that no parent has is read.
+    mh=$(git rev-parse --git-path MERGE_HEAD 2>/dev/null || true)
+    if [ -z "${1:-}" ] && [ -n "$mh" ] && [ -s "$mh" ]; then
+      added() {
+        git diff --cached --name-only -M --diff-filter=ACR "$1" -- . ':!LICENSE' | sed 's/^/N	/'
+        git diff --cached -U0 --text "$1" -- . ':!LICENSE' | perl -ne '
+          if (/^diff --git /) { $h = 1; next }
+          if ($h && /^\+\+\+ (?:b\/(.*)|\/dev\/null)$/) { $f = $1; next }
+          if (/^@@/) { $h = 0; next }
+          print "L\t$f\t$_" if !$h && /^\+/'
+      }
+      stream() {
+        local d i=0 p; d=$(mktemp -d)
+        for p in HEAD $(cat "$mh"); do added "$p" > "$d/$i"; i=$((i+1)); done
+        perl -e '
+          my ($first, @rest) = @ARGV; my @seen;
+          for my $f (@rest) { my %c; open my $h, "<", $f or exit 1; $c{$_}++ while <$h>; push @seen, \%c }
+          open my $h, "<", $first or exit 1;
+          while (my $e = <$h>) {
+            next if grep { !($_->{$e} && $_->{$e}--) } @seen;
+            if ($e =~ /^N\t(.*)/s) { print $1 } elsif ($e =~ /^L\t[^\t]*\t(.*)/s) { print $1 }
+          }' "$d"/*
+        rm -rf "$d"
+      }
+    fi
     hit=$(stream "$@" | perl -CSA -ne '
       use utf8; sub fold { my $x = shift; $x =~ s/İ/i/g; $x =~ s/ı/i/g; return lc $x } sub rx { my @c = grep { /[\p{L}\d]/ } split //, fold(shift); return join q{[^\p{L}\d]*}, map { quotemeta } @c }
       BEGIN { @n = grep { length } split /\n/, $ARGV[0]; shift @ARGV }

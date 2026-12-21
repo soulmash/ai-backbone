@@ -1544,6 +1544,19 @@ rm -r "$tmp/bbs/bb-side/acme"
 mkdir -p "$tmp/bbs/bb-side/ai-backbone/brain"; printf '# kept out\nSecret Product\n' > "$tmp/bbs/bb-side/ai-backbone/brain/private-names.txt"
 check "a private list in the clone's brain/ names what to keep out as well" "says 'Secret Product' just _sibling-names '$tmp/bbs/bb-side/ai-backbone' && echo 'the secret product ships' > '$tmp/bbs/bb-side/ai-backbone/docs/notes.md' && git -C '$tmp/bbs/bb-side/ai-backbone' add -A && ! inhook"
 rm -r "$tmp/bbs/bb-side/ai-backbone/brain"
+# A merge of cloud into a pull request's branch that resolves a conflict brings
+# cloud's own lines and files along. Against the first parent they look added;
+# only what neither parent has is the merge's own (n-c90b8e).
+mn=$tmp/bbs/bb-side/ai-backbone; mn_home=$(git -C "$mn" symbolic-ref --short HEAD)
+git -C "$mn" reset -q --hard
+( cd "$mn" && git checkout -q -b mn-pr && printf '# ai-backbone\n' > README.md && printf 'one\ntwo\n' > docs/clash.md && git add -A && git commit -qm 'docs: base' --no-verify \
+  && git checkout -q -b mn-cloud && printf 'one from cloud\ntwo\n' > docs/clash.md && echo 'the sibling app does x' > docs/upstream.md && echo x > docs/sibling-app.md && git add -A && git commit -qm 'docs: cloud' --no-verify \
+  && git checkout -q mn-pr && printf 'one from the branch\ntwo\n' > docs/clash.md && git commit -qam 'docs: branch' --no-verify \
+  && ! git merge -q mn-cloud && printf 'one from both\ntwo\n' > docs/clash.md && git add -A ) >/dev/null 2>&1
+check "a merge that resolves a conflict is not refused for the lines and files its other parent brings" "git -C '$mn' rev-parse -q --verify MERGE_HEAD && inhook"
+printf 'one from both, and güneş ışığı\ntwo\n' > "$mn/docs/clash.md"; git -C "$mn" add -A
+check "while a line the merge itself adds is still read"  "! inhook && says 'Güneş Işığı \(1 line\(s\)\)\.' inhook"
+( cd "$mn" && git merge --abort && git checkout -q "$mn_home" && git branch -qD mn-pr mn-cloud ) >/dev/null 2>&1
 check "in a project the hook reads nothing"              "just _no-project-names"
 check "and the backbone's own checks run it on every commit" "grep -q 'entry: just _no-project-names' '$root/.pre-commit-config.yaml'"
 mv "$tmp/bbs/bb-side/ai-backbone" "$tmp/bb"; rm -f "$tmp/bb/docs/notes.md"; git -C "$tmp/bb" reset -q --hard >/dev/null 2>&1

@@ -10816,7 +10816,12 @@ _sibling-names src:
 # project appends meanwhile is never deleted with it (measured: a lock cleared
 # as stale let two senders in, and the second's line was lost), and a line
 # cloud already has (a push that landed while its answer was lost) is not sent
-# twice. Quiet when nothing is kept; never fails its caller.
+# twice. A push GitHub refuses because this account cannot write to the
+# backbone's repository (a contributor's clone, issue #62) is said once, with
+# the fork path, and marked in .git/ai-backbone-notes-no-access with the origin
+# it was refused by: later sessions leave the box alone instead of saying "not
+# sent" every time, until the mark is removed or origin changes. Quiet when
+# nothing is kept; never fails its caller.
 [positional-arguments]
 _notes-send src:
     #!/usr/bin/env bash
@@ -10828,6 +10833,7 @@ _notes-send src:
     box=$(g rev-parse --git-path ai-backbone-notes-outbox 2>/dev/null) || exit 0
     case "$box" in /*|[A-Za-z]:*) ;; *) box="$src/$box" ;; esac
     refused="${box%-outbox}-refused"
+    noaccess="${box%-outbox}-no-access"
     # [backbone] publish = false: no note reaches GitHub, and nothing here
     # fetches or pushes. A note written now is already in docs/backlog.md;
     # one kept from before waits in the box until the setting changes.
@@ -10846,7 +10852,12 @@ _notes-send src:
     n=$(grep -c '' "$box" | tr -d ' ')
     kept="$n note(s) wait in $box; they go out with the next note or the next session."
     if [ -n "${AI_BACKBONE_OFFLINE:-}" ]; then echo "not sent: offline mode is on. $kept"; exit 0; fi
-    g remote get-url origin >/dev/null 2>&1 || exit 0
+    url=$(g remote get-url origin 2>/dev/null) || exit 0
+    # Refused once for want of access to this origin, and said then: no retry.
+    if [ -f "$noaccess" ]; then
+      [ "$(cat "$noaccess" 2>/dev/null)" = "$url" ] && exit 0
+      rm -f "$noaccess"
+    fi
     hooks=$(g rev-parse --git-path hooks 2>/dev/null); case "$hooks" in /*|[A-Za-z]:*) ;; *) hooks="$src/$hooks" ;; esac
     if [ ! -x "$hooks/pre-commit" ]; then echo "not sent: the backbone in $src has no git hooks, so nothing would catch a secret in a note before it reached GitHub (an agent there runs just hooks-install). $kept"; exit 0; fi
     if ! heads=$(g ls-remote --heads origin cloud 2>/dev/null); then echo "not sent: GitHub not reachable. $kept"; exit 0; fi
@@ -10895,10 +10906,19 @@ _notes-send src:
         fi
       fi
       [ -d "$lock" ] && touch "$lock" 2>/dev/null
-      if git -C "$wt" push -q origin HEAD:refs/heads/cloud >/dev/null 2>&1; then
+      if pushed=$(git -C "$wt" push -q origin HEAD:refs/heads/cloud 2>&1); then
         rm -f "$sending"
         aside=""; [ "$bad" -gt 0 ] && aside=" $bad refused by the checks and set aside in $refused (their words: $refused.log), never to GitHub."
         echo "sent    $sent note(s) to GitHub, on cloud: the gate carries them to main with its next green run, and the backbone here takes them at a later session.$aside"
+        exit 0
+      fi
+      # GitHub's words for a push this account may not make, over https or ssh.
+      if printf '%s\n' "$pushed" | grep -qiE 'permission to .* denied|returned error: 403|write access to repository not granted'; then
+        printf '%s\n' "$url" > "$noaccess"
+        slug=$(printf '%s' "$url" | sed -E 's#^[a-z+]+://([^@/]*@)?[^/]+/##; s#^[^@:/]+@[^:]+:##; s#\.git$##')
+        echo "not sent: GitHub refused the push: this account cannot write to $slug. $n note(s) wait in $box, and later notes and sessions leave them there instead of trying again."
+        echo "  To send them, turn the box into an issue from your own fork, in a forks shell: just fork-draft <fork> issue $slug \"Backbone notes\" $box, then just fork-approve <fork> issue and just fork-post <fork> issue."
+        echo "  Once this account can write there, remove $noaccess and the next note or session sends them."
         exit 0
       fi
       drop

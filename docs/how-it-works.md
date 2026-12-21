@@ -59,7 +59,10 @@ repository, which only its maintainers have. You cannot push to it and do not
 need to: new versions still reach you, because a session in the backbone folder
 takes what GitHub's `main` has. A note your agent leaves with
 `just backbone-note` stays in your copy, unsent (it waits in the folder's
-`.git/ai-backbone-notes-outbox`); send it as an issue. Fork first if you want a
+`.git/ai-backbone-notes-outbox`). The first refused push says so once and names
+the fork path, `just fork-draft <fork> issue <owner/repo> "Backbone notes" <box>`
+from a forks shell, and later sessions leave the box alone instead of saying
+"not sent" each time; send it as an issue. Fork first if you want a
 backbone of your own that grows. A backbone that stays on one machine says
 `[backbone] publish = false` in its `.ai-backbone/project.toml`: then no recipe
 reads from or writes to GitHub. `just backbone-note` writes the line in its own

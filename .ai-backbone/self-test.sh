@@ -1783,6 +1783,16 @@ printf '#!/bin/sh\nif [ ! -e "%s" ]; then touch "%s"; git push -q origin HEAD:re
 lines=$(hublines)
 check "a push that landed while its answer was lost is not sent twice" "says 'there already' online just backbone-note 'core.just: answer lost' && [ \$(hublines) -eq $((lines+1)) ] && [ ! -e '$box' ]"
 rm -f "$hub/bb/.git/hooks/pre-push" "$hub/pushed-once"
+# A contributor who cannot write to the backbone's GitHub (issue #62): the
+# refused push is said once, with the fork path, and later notes and sessions
+# leave the box alone instead of saying "not sent" every time. The hub refuses
+# with GitHub's own words for it.
+printf '#!/bin/sh\necho "Permission to yerly-tech/ai-backbone.git denied to a-contributor." >&2\nexit 1\n' > "$hub/remote.git/hooks/pre-receive"; chmod +x "$hub/remote.git/hooks/pre-receive"
+noaccess="$hub/bb/.git/ai-backbone-notes-no-access"
+check "a push refused for want of access is said once, with the fork path, and the note waits in the box" "o=\$(online just backbone-note 'core.just: no write access' 2>&1); grep -q 'not sent: GitHub refused the push: this account cannot write' <<<\"\$o\" && grep -q 'just fork-draft <fork> issue' <<<\"\$o\" && grep -q 'no write access' '$box' && [ \"\$(cat '$noaccess')\" = '$hub/remote.git' ] && ! says 'no write access' onhub"
+check "and later notes and sessions leave the box alone and say nothing of it" "[ -z \"\$(online just _notes-send '$hub/bb' 2>&1)\" ] && ! says 'not sent' online just backbone-note 'core.just: still no access' && ! says 'not sent' online just _backbone-refresh '$hub/bb' && grep -q 'still no access' '$box' && ! says 'still no access' onhub"
+rm -f "$hub/remote.git/hooks/pre-receive"
+check "once the mark is removed the box goes out with the next note" "rm -f '$noaccess' && says '^  sent +3 note' online just backbone-note 'core.just: access granted' && says 'no write access' onhub && says 'still no access' onhub && [ ! -e '$box' ]"
 git -C "$hub/bb" worktree add -q "$hub/bb-wt" -b wt origin/main >/dev/null 2>&1
 check "a backbone that is a linked worktree (.git a file) sends the same way, and nothing is written into it" "says '^  sent +1 note' env -u AI_BACKBONE_OFFLINE AI_BACKBONE='$hub/bb-wt' just backbone-note 'core.just: from a linked worktree' && says 'from a linked worktree' onhub && [ -z \"\$(git -C '$hub/bb-wt' status --short)\" ]"
 git -C "$hub/bb" worktree remove --force "$hub/bb-wt" >/dev/null 2>&1; git -C "$hub/bb" branch -q -D wt >/dev/null 2>&1

@@ -2510,6 +2510,20 @@ if command -v rsync >/dev/null 2>&1; then
   twin="$tmp/vc-twin"; mkdir -p "$twin" && ( git ls-files -z | xargs -0 tar cf - ) | ( cd "$twin" && tar xf - ) && ( cd "$twin" && git init -qb main && mkdir -p brain/01-journal ) >/dev/null 2>&1
   before=$(wc -c < "$copy/brain/01-journal/$(date +%Y-%m-%d).md" | tr -d ' ')
   check "a clone with the same project name never writes over the real project's copy" "( cd '$twin' && says 'holds the copy of the project in' vc just session-end ) && [ \$(wc -c < '$copy/brain/01-journal/$(date +%Y-%m-%d).md' | tr -d ' ') -eq $before ]"
+  # A project that moved leaves a link at its old path. The marker still names
+  # the old path, which is this very folder: the copy goes on (n-65acfc).
+  vault_moved_link() {
+    local about="$copy/about-this-copy.txt" link="$tmp/vc-old-place" out
+    ln -s "$PWD" "$link" || return 1
+    L="$link" perl -pi -e 's/^(Written by .*, from ).*$/$1$ENV{L}/' "$about"
+    grep -qF ", from $link" "$about" || { echo "the marker was not rewritten"; return 1; }
+    out=$(vc just session-end 2>&1)
+    rm -f "$link"
+    if grep -q 'holds the copy of the project in' <<<"$out"; then echo "$out"; return 1; fi
+    grep -q '^brain/ copied to ' <<<"$out" || { echo "$out"; return 1; }
+    grep -qF ", from $PWD" "$about" || { echo "the marker does not name this folder"; return 1; }
+  }
+  check "a project moved with a link at its old path is not taken for a clone: its copy is written" "vault_moved_link"
   echo k > ./-e.key
   check "a secret whose name begins with a dash is a file, not an option" "vc just session-end && [ -f '$copy/secrets/-e.key' ]"
   rm -f ./-e.key

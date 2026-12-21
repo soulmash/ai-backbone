@@ -1,0 +1,1 @@
+**A project that moved and left a link at its old path still gets its second copy of `brain/`.** `just session-end` read the old path in `about-this-copy.txt`, saw it differ from today's, and refused the copy as a clone's; it now compares the real paths of both first, so a link to the same folder is the same project (n-65acfc).

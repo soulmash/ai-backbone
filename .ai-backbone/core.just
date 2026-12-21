@@ -10235,7 +10235,11 @@ _vault-copy mode="":
       skip "brain/ was not copied: $place is inside this project. The place for second copies has to be a folder of its own." ;;
     esac
     was=$(sed -n 's/^Written by just session-end, last on .*, from //p; s/^Written by just _vault-copy, last on .*, from //p' "$dest/about-this-copy.txt" 2>/dev/null || true)
-    if [ -n "$was" ] && [ "$was" != "$PWD" ] && [ -d "$was/brain" ]; then
+    # A project that moved can leave a link at its old path: the marker names
+    # that path and it is this very folder, so the two are compared as real
+    # paths before the copy is refused (n-65acfc).
+    if [ -n "$was" ] && [ "$was" != "$PWD" ] && [ -d "$was/brain" ] \
+       && [ "$(cd "$was" 2>/dev/null && pwd -P)" != "$(pwd -P)" ]; then
       skip "brain/ was not copied: $dest holds the copy of the project in $was, and this folder has the same project name (a clone, a worktree, a duplicate). Nothing was written over it. If this folder is the real one, remove $dest/about-this-copy.txt and run just session-end again."
     fi
     # One copy at a time. A dead holder leaves the directory; a live one is left

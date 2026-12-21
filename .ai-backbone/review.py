@@ -864,6 +864,8 @@ def write_report(path, ctx):
             ]
     if n == 0:
         lines += ["None.", ""]
+    lines += ["## Documentation audit of the working tree", ""]
+    lines.extend("    " + line for line in ctx["audit"].splitlines())
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines).rstrip("\n") + "\n", encoding="utf-8")
     return n
@@ -968,6 +970,16 @@ def main(argv):
            "rows": rows, "counts": counts, "plan": plan, "scan": scan, "runs": runs,
            "truncated": [p for _, _, cut in parts for p in cut],
            "written": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")}
+    # An unavailable local audit must never cost the completed review (#48).
+    try:
+        ctx["audit"] = subprocess.run(
+            ["just", "--justfile", justfile, "--working-directory", str(top), "docs-audit"],
+            cwd=top, timeout=120, check=True, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            encoding="utf-8", errors="replace",
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        ctx["audit"] = "Check unavailable. Run just docs-audit for details."
     n = write_report(path, ctx)
     rel = path.relative_to(top)
     failed = [r for r in runs if r["status"] != "0"]

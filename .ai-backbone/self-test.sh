@@ -9096,6 +9096,27 @@ printf '[review]\nreviewers = ["grok"]\n' > "$rp/review.toml"
 r_run -- review-week
 check "grok, which wrote none of this range, is still refused: it has no read-only adapter" \
   "r_one_line '^grok has no read-only review adapter yet' && [ -z \"\$(ls -A \"\$rcalls\")\" ]"
+# Issue #48: weekly review includes docs-audit output and still finishes if the audit fails.
+mkdir -p "$rp/.ai-backbone"
+cp "$root/.ai-backbone/groups.py" "$root/.ai-backbone/profile_check.py" "$rp/.ai-backbone/"
+printf 'seed\nRun `just missing-audit-recipe`.\n' > "$rp/README.md"
+printf '[review]\nreviewers = ["kimi"]\n' > "$rp/review.toml"
+r_from_key
+r_run -- review-week
+rreport="$rp/$(sed -n 's/^Report: \([^,]*\),.*/\1/p' <<<"$r_out")"
+check "weekly review report includes the working tree docs-audit lines" \
+  "[ \$r_rc -eq 0 ] && [ -f \"\$rreport\" ] && grep -qx '## Documentation audit of the working tree' \"\$rreport\" && grep -qF '    README.md:2: just missing-audit-recipe: no Justfile here defines it [checked]' \"\$rreport\" && grep -qF '    docs-audit: 1 candidate(s) in 1 repository.' \"\$rreport\""
+cp "$rp/Justfile" "$rv/Justfile.orig"
+printf "set allow-duplicate-recipes\nimport '%s/.ai-backbone/core.just'\ndocs-audit name=\"\":\n\t@echo 'audit-stderr-noise' >&2\n\t@exit 1\n" "$rootn" > "$rp/Justfile"
+r_from_key
+r_run -- review-week
+rreport="$rp/$(sed -n 's/^Report: \([^,]*\),.*/\1/p' <<<"$r_out")"
+rtip_after=$(git -C "$rp" rev-parse main)
+check "a failing docs-audit still leaves a finished weekly review report without leaking stderr" \
+  "[ \$r_rc -eq 0 ] && [ -f \"\$rreport\" ] && grep -qx '## Documentation audit of the working tree' \"\$rreport\" && grep -qx '    Check unavailable. Run just docs-audit for details.' \"\$rreport\" && ! grep -q 'audit-stderr-noise' <<<\"\$r_out\" && [ \"\$(cat \"\$rp/docs/reviews/.last-review\")\" = \"\$rtip_after\" ]"
+cp "$rv/Justfile.orig" "$rp/Justfile"
+printf 'seed\n' > "$rp/README.md"
+rm -rf "$rp/.ai-backbone"
 # Live probes, with no account and no provider: the real CLI is given what
 # the review gave the stand-in. codex's own sandbox runner takes the same -c
 # overrides; opencode runs against a model on this machine, with a private

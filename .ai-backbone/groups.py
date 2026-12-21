@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+import urllib.parse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import profile_check  # noqa: E402  (spec 052: the public profile and the leak lists, shared with just publish)
@@ -1544,19 +1545,30 @@ def apply_add(plan, fresh):
 # which candidates are real.
 AUDIT_STALE_DAYS = 60
 AUDIT_PATH = re.compile(r"`([^`\s]+)`")
-AUDIT_LINK = re.compile(r"\]\(([^)\s]+)\)")
-AUDIT_JUST = re.compile(r"^just\s+(?:--?\S+\s+)*([a-z][a-z0-9_-]*)")
+AUDIT_LINK = re.compile(r"""\]\(([^)\s]+)(?:\s+(?:"[^"]*"\s*|'[^']*'\s*)?)?\)""")
+AUDIT_SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+-]*:")
+AUDIT_JUST = re.compile(r"""^just\s+(?:(?:-[fd]|--justfile|--working-directory)\s+(?:"[^"]*"|'[^']*'|<[^>]*>|[^\s"'<]\S*)\s+|(?!(?:-[fd]|--justfile|--working-directory)\s)--?\S+\s+)*([a-z][a-z0-9_-]*)(?=\s|[)]|$)""")
 AUDIT_SPLIT = re.compile(r"&&|\|\||;|\||\$\(|\(")
+AUDIT_FLAG = re.compile(r"(?<![\w-])(?:--\w[\w-]*|-[a-zA-Z])\b")
+AUDIT_HISTORY = re.compile(r"\b(removed|renamed|retired|formerly|used to|replaced|obsolete|was (?:once )?called|no longer)\b", re.I)
+# Outputs of reviews, graphify and builds, and private or nested checkouts (#48).
+AUDIT_GENERATED = ("docs/reviews/", "graphify-out/", "build/", "target/", "dist/",
+                   "node_modules/", "brain/", "repos/", ".references/")
 AUDIT_DATE = re.compile(r"^(?:date|updated|created):\s*['\"]?(\d{4}-\d{2}-\d{2})", re.MULTILINE)
 AUDIT_ACTIVE = re.compile(r"^status:\s*['\"]?active['\"]?\s*$", re.IGNORECASE)
 
 
 def audit_recipes(justfiles):
     """Every recipe and alias the given Justfiles define, imports included."""
-    found = set()
+    found = {}
+    complete = True
     for path in justfiles:
         if not path.is_file():
             continue
+        # The handbook documents the recipes a project gets from just stack.
+        for example in (path.parent / ".ai-backbone/examples").glob("stack-*.just"):
+            for name in recipe_names(example):
+                found.setdefault(name, None)
         try:
             dump = subprocess.run(
                 ["just", "--justfile", str(path), "--working-directory", str(path.parent),
@@ -1568,18 +1580,70 @@ def audit_recipes(justfiles):
         except (OSError, ValueError, subprocess.TimeoutExpired):
             data = None
         if data:
-            found.update(data.get("recipes", {}))
-            found.update(data.get("aliases", {}))
+            for name, recipe in data.get("recipes", {}).items():
+                if not found.get(name):
+                    found[name] = (path.parent, recipe)
+            for name, alias in data.get("aliases", {}).items():
+                if not found.get(name):
+                    target = data.get("recipes", {}).get(alias.get("target"))
+                    found[name] = (path.parent, target) if target else None
         else:
-            found.update(recipe_names(path))
-    return found
+            complete = False
+            for name in recipe_names(path):
+                found.setdefault(name, None)
+    return found, complete
+
+
+def audit_flags(folder, recipe):
+    """Look for literal options without running the documented command."""
+    # Recipes may locate sibling scripts with {{source_directory()}}.
+    body = "\n".join("".join(part if isinstance(part, str) else
+                             "." if part == [["call", "source_directory"]] else " "
+                             for part in row)
+                     for row in recipe["body"])
+    flags = set(AUDIT_FLAG.findall(body))
+    for param in recipe["parameters"]:
+        for key, prefix in (("short", "-"), ("long", "--")):
+            if param.get(key):
+                flags.add(prefix + param[key])
+    base = folder.resolve()
+    for script in re.findall(r"[\w./-]+\.(?:py|sh|mjs|js|pl|rb)\b", body):
+        if Path(script).is_absolute() or ".." in Path(script).parts:
+            continue
+        for origin in (base, base / ".ai-backbone"):
+            path = origin / script
+            if path.is_file() and base in path.resolve().parents:
+                flags.update(AUDIT_FLAG.findall(file_text(path)))
+                break
+    return flags
+
+
+def audit_example(repo, local, line):
+    """Project layouts and files installed from templates in the handbook (#48)."""
+    backbone = repo / ".ai-backbone"
+    if local.startswith(".ai-backbone/"):
+        name = local.split("/", 1)[1]
+        # Projects install the backbone's root changelog under .ai-backbone.
+        if name == "CHANGELOG.md" and is_backbone_repo(repo):
+            return (repo / name).is_file()
+        return any((backbone / source / name).is_file() for source in ("examples", "templates"))
+    if local in ("docs/audit-lenses.md", "docs/upstream.toml") and (backbone / "templates" / local[5:]).is_file():
+        return True
+    if local.startswith("docs/") and f"Each product keeps `{local}`" in line:
+        return True
+    if (backbone / "templates/public" / (local + ".tmpl")).is_file():
+        return True
+    # Group initialisation creates docs/rules. Layout tables show optional
+    # subdirectories of the folder in the first column, e.g. src/web.
+    return local == "docs/rules/" or (
+        line.startswith("| `" + local.split("/", 1)[0] + "/` |") and not Path(local).suffix)
 
 
 def audit_path_word(word):
     """A backticked word that reads as a path inside the repository."""
     word = word.split("#", 1)[0].rstrip(".,;:")
     word = re.sub(r":\d+(?:-\d+)?$", "", word)
-    if not word or "://" in word or word.startswith(("/", "-", "~", ".")) and not word.startswith(("./", "../")):
+    if not word or "://" in word or word.startswith(("/", "-", "~", ".")) and not word.startswith(("./", ".ai-backbone/")):
         return ""
     if any(c in word for c in "*?[]{}<>$@=|\\'\"()"):
         return ""
@@ -1592,12 +1656,18 @@ def audit_path_word(word):
 
 def audit_doc_files(repo):
     files = []
-    for name in ("README.md", "README"):
+    for name in ("README.md", "README", "AGENTS.md", "CONTRIBUTING.md"):
         if (repo / name).is_file():
             files.append(repo / name)
+    files.extend(path for path in sorted(repo.glob(".agents/skills/*/SKILL.md")) if path.is_file())
     docs = repo / "docs"
     if docs.is_dir():
-        files.extend(sorted(path for path in docs.rglob("*.md") if path.is_file()))
+        for path in sorted(docs.rglob("*.md")):
+            if {"reviews", "logs"}.intersection(path.relative_to(docs).parts) or re.fullmatch(
+                    r"(changelog|backlog|(?:.*[-_])?log)\.md", path.name, re.I):
+                continue
+            if path.is_file():
+                files.append(path)
     return files
 
 
@@ -1637,47 +1707,83 @@ def audit_history(repo):
 def audit_repository(root, repo, justfiles, note_dirs, now):
     """Print one repository's candidates as file:line lines from root; return their number."""
     found = 0
-    recipes = audit_recipes(justfiles)
+    recipes, complete = audit_recipes(justfiles)
+    flags = {}
     gone = audit_history(repo)
 
-    def say(path, line, text):
+    def say(path, line, text, confidence="suspected"):
         nonlocal found
         found += 1
-        print(f"{relative_text(path, root)}:{line}: {text}")
+        print(f"{relative_text(path, root)}:{line}: {text} [{confidence}]")
 
     for doc in audit_doc_files(repo):
         text = file_text(doc)
+        relative = doc.relative_to(repo)
+        spec = relative.parts[0] == "docs" and "specs" in relative.parts and doc.name.lower() != "readme.md"
+        if spec and not re.search(r"""(?im)^status:\s*['"]?done['"]?\s*$""", "\n".join(text.splitlines()[:10])):
+            continue
+        section = 0
         fenced = False
         for number, line in enumerate(text.splitlines(), 1):
             if line.lstrip().startswith(("```", "~~~")):
                 fenced = not fenced
                 continue
+            if spec and not fenced:
+                heading = re.match(r"^(#+)\s+(.+)", line)
+                if heading and (not section or len(heading[1]) <= section):
+                    section = len(heading[1]) if heading[2].strip().lower() in (
+                        "usage", "current usage", "commands") else 0
+            if spec and not section:
+                continue
+            if not fenced and AUDIT_HISTORY.search(line):
+                line = " ".join(sentence for sentence in re.split(r"(?<=[.!?])(?<!\b[a-zA-Z]\.)\s+", line)
+                                if not AUDIT_HISTORY.search(sentence))
             # A command is `just` at the start of a backticked span or of a
             # fenced line's command, after && ; | or a $ prompt; prose such
             # as "install just prek" never counts.
-            spans = [line] if fenced else AUDIT_PATH.findall(line) + re.findall(r"`([^`]+)`", line)
-            recipes_named = []
+            spans = [line] if fenced else re.findall(r"`([^`]+)`", line)
+            recipes_named = {}
             for span in spans:
                 for segment in AUDIT_SPLIT.split(span):
-                    match = AUDIT_JUST.match(segment.strip().lstrip("$ ").strip())
+                    command = segment.strip().lstrip("$ ").split("#", 1)[0]
+                    match = AUDIT_JUST.match(command)
                     if match:
-                        recipes_named.append(match.group(1))
-            for recipe in dict.fromkeys(recipes_named):
+                        options = recipes_named.setdefault(match[1], set())
+                        rest = re.sub(r'"[^"]*"|\'[^\']*\'', "", command[match.end():])
+                        options.update(AUDIT_FLAG.findall(rest))
+            for recipe, options in recipes_named.items():
                 if recipes and recipe not in recipes:
-                    say(doc, number, f"just {recipe}: no Justfile here defines it")
+                    # A skill can ask the consuming project to write its own recipe.
+                    if relative.parts[0] == ".agents" and f"as a recipe, `just {recipe} " in line:
+                        continue
+                    # The delegate preamble uses e2e as an example of a project's long tests.
+                    if relative.as_posix() == ".agents/skills/delegate/SKILL.md" and recipe == "e2e":
+                        continue
+                    say(doc, number, f"just {recipe}: no Justfile here defines it",
+                        "checked" if complete else "suspected")
+                elif options and recipes.get(recipe):
+                    if recipe not in flags:
+                        flags[recipe] = audit_flags(*recipes[recipe])
+                    for flag in sorted(options - flags[recipe]):
+                        say(doc, number, f"just {recipe} {flag}: flag not found in recipe or script")
             if fenced:
                 continue
             words = [audit_path_word(word) for word in AUDIT_PATH.findall(line)]
-            words += [link.split("#", 1)[0] for link in AUDIT_LINK.findall(line)
-                      if "://" not in link and not link.startswith(("#", "mailto:"))]
+            links = [urllib.parse.unquote(re.split(r"[#?]", link, 1)[0])
+                     for link in AUDIT_LINK.findall(re.sub(r"(`+).*?\1", "", line))
+                     if not link.startswith(("#", "/")) and not AUDIT_SCHEME.match(link)]
+            words += links
             for word in dict.fromkeys(word for word in words if word):
-                if (repo / word).exists() or (doc.parent / word).exists():
+                if (doc.parent / word).exists() or (word not in links and (repo / word).exists()):
                     continue
                 # Only a path that reads as this repository's: its first folder
                 # is here, or a commit once deleted it. `owner/repo` and a file
                 # a project will have one day stay quiet.
-                top = word.lstrip("./").split("/", 1)[0]
-                if (repo / top).exists() or word.lstrip("./").rstrip("/") in gone:
+                local = word[2:] if word.startswith("./") else word
+                if word not in links and (local.startswith(AUDIT_GENERATED) or audit_example(repo, local, line)):
+                    continue
+                top = local.split("/", 1)[0]
+                if word in links or top == ".ai-backbone" or (repo / top).exists() or local.rstrip("/") in gone:
                     say(doc, number, f"{word}: path not found")
 
     seen = set()

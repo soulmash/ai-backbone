@@ -248,7 +248,7 @@ just adr my-choice   # write down a design decision in docs/adr/, and what it wa
 just update-map      # refresh the code map (in a group shell: every repository's; each commit also refreshes its own in the background)
 just uses <word>     # every line of the project that names a word, for where the code map draws no calls
 just stale           # every line of the docs that names a path no longer here, or an old name in docs/renames.toml
-just docs-audit [name] # report stale-doc candidates: missing paths, unknown just recipes, old untouched `status: active` notes (exit 0)
+just docs-audit [name] # report unknown recipes and flags, missing paths and links, and old untouched active notes (exit 0)
 just public-profile [name] # write the missing public profile files (AGENTS.md, CONTRIBUTING.md, .github/ templates, ...) into repo/ or repos/<name>/, then list what is left to fill
 just release         # the project's next CalVer version, when a spec is done: the notes in CHANGELOG.md first, then a vYY.M.PATCH tag (your agent runs it, twice)
 just release 0.1.0   # or the one SemVer version a spec names, above every tag: from its own ## [0.1.0] section in CHANGELOG.md, or from [Unreleased]

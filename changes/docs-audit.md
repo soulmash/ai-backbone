@@ -1,0 +1,1 @@
+**`just docs-audit` now flags unknown options and missing backbone paths.** It also reads AGENTS.md, CONTRIBUTING.md and source skills. It labels findings `checked` or `suspected` and skips historical sentences, stack examples and generated paths. The weekly review includes the report and still finishes if the audit fails.

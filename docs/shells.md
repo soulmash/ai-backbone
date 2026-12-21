@@ -530,12 +530,22 @@ just docs-audit              # every repository in repos/* (or this project)
 just docs-audit <name>       # one repository
 ```
 
-A report, never a failure: it prints `file:line` candidates and a count, and
-exits 0 whatever it finds. It reads each repository's `docs/` and README for
-paths that are not there (only those whose first folder is in the repository,
-or that a commit deleted), for `just <recipe>` commands, in backticks or a
-fenced block, that neither the repository's Justfile nor the shell's defines,
-and it reads the repository's `docs/` and, in a group, the shell's
+The report prints `file:line` candidates and a count, and exits 0 whatever it
+finds. The weekly review includes the report when available. The audit reads
+each repository's README, `AGENTS.md`, `CONTRIBUTING.md`, source skills
+(`.agents/skills/*/SKILL.md`) and `docs/`, skipping generated skill copies,
+changelogs, review reports,
+logs and the backlog. In specs it checks only Usage, Current usage and Commands
+sections of done specs.
+
+For commands in backticks or fenced blocks, `checked` means the recipe is
+absent from the repository and shell Justfiles the audit could load. It
+recognises stack examples too. A flag the audit cannot find in a recipe or
+its scripts is `suspected`, as are broken relative links and missing local
+paths. The audit skips generated files and historical sentences while still
+checking other sentences on the same line.
+
+The audit also checks the repository's `docs/` and, in a group, the shell's
 `docs/specs/<name>/` and `brain/<name>/` for notes marked `status: active`
 whose date is older than 60 days and that have not changed in 60 days (by
 their last commit, or their file time when untracked). Each line is a

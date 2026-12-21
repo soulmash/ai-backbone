@@ -311,6 +311,7 @@ counts, never one in a parent folder, and never a `.env`. The file is plain
 comment and nothing is expanded. It is git-ignored (`.env.*`), so it stays on
 the machine, and a variable already set in the shell wins over the file. This
 is the way to keep them on Windows, where there is no profile to export from.
+`AI_BACKBONE_NO_SETTINGS=1` leaves the file unread; the self-test sets it.
 A project made before this needs nothing but `just template-update`. Chat and brain
 language are not settings of this file; they stay in `AGENTS.md` section 0.
 

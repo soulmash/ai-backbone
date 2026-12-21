@@ -23,7 +23,10 @@ export PYTHONUTF8 := "1"
 # exported, the shell's value first. The file is `KEY=value` lines: `#` starts a
 # comment line, nothing is expanded, a value may hold `=`, the last line wins.
 # A name in neither place is exported empty; every reader takes empty as unset.
-_settings := "\n" + replace(shell('cat -- "$1" 2>/dev/null || true', justfile_directory() / ".env.backbone"), "\r", "") + "\n"
+# AI_BACKBONE_NO_SETTINGS=1 skips the file: the self-test runs throwaway
+# projects with `just -f <backbone>/Justfile`, so without it the machine's own
+# file reached every check (n-b9269a).
+_settings := if env("AI_BACKBONE_NO_SETTINGS", "") != "" { "\n" } else { "\n" + replace(shell('cat -- "$1" 2>/dev/null || true', justfile_directory() / ".env.backbone"), "\r", "") + "\n" }
 export WORKER := env("WORKER", replace_regex(_settings, '(?s)\A(?:.*\nWORKER=([^\n]*)\n.*|.*)\z', '${1}'))
 export WORKER_BIN := env("WORKER_BIN", replace_regex(_settings, '(?s)\A(?:.*\nWORKER_BIN=([^\n]*)\n.*|.*)\z', '${1}'))
 export WORKER_MODEL := env("WORKER_MODEL", replace_regex(_settings, '(?s)\A(?:.*\nWORKER_MODEL=([^\n]*)\n.*|.*)\z', '${1}'))

@@ -26,6 +26,11 @@ unset CLAUDE_ENV_FILE
 export AI_BACKBONE_NO_MAP=1
 # Spec 054: nor does a session-start below read the real account's notifications.
 export AI_BACKBONE_NO_INBOX=1
+# Nor this machine's .env.backbone: the checks run recipes through
+# "$root/Justfile", so the loader read the backbone checkout's own file and a
+# machine with WORKER and WORKER_MODEL in it failed 19 delegate checks
+# (n-b9269a). The loader's own checks turn this off for themselves.
+export AI_BACKBONE_NO_SETTINGS=1
 # Nor this machine's delegation choice. A runner with WORKER set would write
 # allow rules into every throwaway project. The checks that want them set
 # WORKER themselves (n-cdb28d). DELEGATE_BASE is passed through by the delegate
@@ -897,7 +902,7 @@ rm -f docs/specs/0[0-9][0-9]-x.md brain/01-journal/2026-01-01.md
 envp="$tmp/settings-parent"; mkdir -p "$envp/child/.ai-backbone"
 cp "$root/.ai-backbone/core.just" "$envp/child/.ai-backbone/core.just"
 { cat "$root/.ai-backbone/seed/Justfile"; printf '\nshow-settings:\n    @echo "WORKER=[${WORKER-unset}] MODEL=[${WORKER_MODEL-unset}] SECRET=[${SECRET-unset}]"\n'; } > "$envp/child/Justfile"
-envshow() { (cd "$envp/child" && env -u WORKER -u WORKER_MODEL -u SECRET "$@" just show-settings 2>&1); }
+envshow() { (cd "$envp/child" && env -u WORKER -u WORKER_MODEL -u SECRET -u AI_BACKBONE_NO_SETTINGS "$@" just show-settings 2>&1); }
 printf 'WORKER=from-the-parent\n' > "$envp/.env.backbone"
 out=$(envshow)
 check "a .env.backbone only in a parent folder is not read (spec 060)" "[ \"\$out\" = 'WORKER=[] MODEL=[] SECRET=[unset]' ]"
@@ -913,6 +918,8 @@ check "a value with = in it survives whole (spec 060)" "[ \"\$out\" = 'WORKER=[]
 printf 'WORKER=from-the-project\n' > "$envp/child/.env.backbone"
 out=$(envshow WORKER=from-the-shell)
 check "and the shell's own value wins over the file (spec 060)" "[ \"\$out\" = 'WORKER=[from-the-shell] MODEL=[] SECRET=[unset]' ]"
+out=$(envshow AI_BACKBONE_NO_SETTINGS=1)
+check "AI_BACKBONE_NO_SETTINGS=1 leaves the project's .env.backbone unread (n-b9269a)" "[ \"\$out\" = 'WORKER=[] MODEL=[] SECRET=[unset]' ]"
 check "neither the backbone's Justfile nor the seed turns on just's dotenv (spec 060)" \
   "! grep -q '^set dotenv' '$root/Justfile' && ! grep -q '^set dotenv' '$root/.ai-backbone/seed/Justfile'"
 # What the week can take (spec 014). A fixture stands in for the transcripts and
@@ -3742,9 +3749,9 @@ check "the backbone's tool pins name a version for just, prek, graphify, uv, git
 check "the backbone watches claude-code, and no longer grok, zed or the two ideas (they are references in the backbone's brain)" \
   "! grep -qx 'name = \"grok\"' '$root/docs/upstream.toml' && grep -qx 'source = \"pointer:https://downloads.claude.ai/claude-code-releases/stable\"' '$root/docs/upstream.toml' && ! grep -q 'zed-industries\\|agent-orchestrator\\|claude-delegator' '$root/docs/upstream.toml'"
 check "the backbone watches opencode on the Homebrew formula it installs from" \
-  "grep -qx 'name = \"opencode\"' '$root/docs/upstream.toml' && grep -qx 'source = \"brew:opencode\"' '$root/docs/upstream.toml' && grep -qx 'pin = \"2.5.1\"' '$root/docs/upstream.toml' && ! grep -qx 'source = \"github:anomalyco/opencode\"' '$root/docs/upstream.toml'"
+  "grep -qx 'name = \"opencode\"' '$root/docs/upstream.toml' && grep -qx 'source = \"brew:opencode\"' '$root/docs/upstream.toml' && awk '/^\\[\\[watch\\]\\]/{w=0} \$0==\"name = \\\"opencode\\\"\"{w=1} w&&/^pin = \"[0-9]+\\.[0-9]+\\.[0-9]+\"\$/{f=1} END{exit !f}' '$root/docs/upstream.toml' && ! grep -qx 'source = \"github:anomalyco/opencode\"' '$root/docs/upstream.toml'"
 check "the backbone watches kimi on the Homebrew formula it installs from" \
-  "grep -qx 'name = \"kimi\"' '$root/docs/upstream.toml' && grep -qx 'source = \"brew:kimi-code\"' '$root/docs/upstream.toml' && grep -qx 'pin = \"2.6.3\"' '$root/docs/upstream.toml'"
+  "grep -qx 'name = \"kimi\"' '$root/docs/upstream.toml' && grep -qx 'source = \"brew:kimi-code\"' '$root/docs/upstream.toml' && awk '/^\\[\\[watch\\]\\]/{w=0} \$0==\"name = \\\"kimi\\\"\"{w=1} w&&/^pin = \"[0-9]+\\.[0-9]+\\.[0-9]+\"\$/{f=1} END{exit !f}' '$root/docs/upstream.toml'"
 check "the two ideas are no longer pinned: the watch list holds no idea row" \
   "! grep -q 'kind = \"idea\"' '$root/docs/upstream.toml' && ! grep -q '^look_for = ' '$root/docs/upstream.toml' && ! grep -qx 'pin = \"v0.14.3\"' '$root/docs/upstream.toml' && ! grep -qx 'pin = \"8e2ea57c9b8e6f0790b1596d98e35632ca48a59c\"' '$root/docs/upstream.toml'"
 check "the template says what an idea row is" "grep -q 'kind' '$root/.ai-backbone/templates/upstream.toml' && grep -q 'look_for' '$root/.ai-backbone/templates/upstream.toml'"

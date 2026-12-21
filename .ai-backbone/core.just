@@ -659,6 +659,23 @@ doctor:
     hooks=$(git rev-parse --git-path hooks 2>/dev/null || echo .git/hooks)
     if [ -f "$hooks/pre-commit" ] && [ -f "$hooks/commit-msg" ]; then echo "  ok    git hooks"; else echo "  warn  hooks missing -> just hooks-install"; fi
     if [ -n "$(just _push-stage)" ] && [ ! -f "$hooks/pre-push" ]; then echo "  warn  .pre-commit-config.yaml has a pre-push hook and git will not run it -> just hooks-install"; fi
+    # A hook that runs a shell's Justfile which is gone refuses every commit in
+    # its repository: a temporary copy of a shell once wrote its own (n-930ea6).
+    # This repository's hooks, repo/'s in a shell, every repos/<name>/'s in a group.
+    gone_dirs=(.)
+    [ "$(just _code-dir)" != repo ] || gone_dirs+=(repo)
+    case "$(just _layout)" in group|forks) for r in repos/*/; do [ -d "$r" ] && gone_dirs+=("${r%/}"); done ;; esac
+    for r in "${gone_dirs[@]}"; do
+      hd=$(git -C "$r" rev-parse --path-format=absolute --git-path hooks 2>/dev/null) || continue
+      for h in pre-commit commit-msg pre-push post-commit; do
+        [ -f "$hd/$h" ] || continue
+        jf=$(perl -ne 'if (/just -f \x27((?:[^\x27]|\x27\\\x27\x27)*)\x27/) { ($p = $1) =~ s/\x27\\\x27\x27/\x27/g; print "$p\n"; exit }' "$hd/$h")
+        [ -n "$jf" ] && [ ! -f "$jf" ] || continue
+        if [ "$r" = . ]; then where="this repository: its $h hook"; fix="just hooks-install"
+        else where="$r: its $h hook"; case "$r" in repos/*) fix="just hooks-install ${r#repos/}" ;; *) fix="just hooks-install" ;; esac; fi
+        echo "  warn  $where runs $jf, which is gone, so every commit there fails -> $fix"
+      done
+    done
     # Whether Claude Code reads this project's settings at all: a broken file,
     # or "attribution" as a bare true or false, is skipped whole, and the
     # session hook and the subagent cap with it (spec 022).
@@ -1343,14 +1360,15 @@ hooks-install name="":
       case "$layout" in
         group)
           name=$("$(just _py)" .ai-backbone/groups.py resolve "$name")
-          just _shell-hooks "repos/$name"
+          said=$(just _shell-hooks "repos/$name")
           ;;
         forks)
           [ -d "repos/$name/.git" ] || { echo "Not installed: repos/$name is not a repository in this shell."; exit 1; }
-          just _shell-hooks "repos/$name"
+          said=$(just _shell-hooks "repos/$name")
           ;;
         *) echo "Not installed: hooks-install takes a name only in a group or forks shell."; exit 1 ;;
       esac
+      case "$said" in "Hooks left alone in "*) echo "$said"; exit 1 ;; esac
       echo "Hooks installed in repos/$name: gitleaks on the staged files and the message check, with its own prek hooks when it carries a config."
       exit 0
     fi
@@ -1466,11 +1484,15 @@ hooks-install name="":
       else
         repo_names=$("$(just _py)" .ai-backbone/forks.py names 2>/dev/null || true)
       fi
+      left=""
       while IFS= read -r repo_name; do
         [ -n "$repo_name" ] || continue
-        just _shell-hooks "repos/$repo_name"
+        said=$(just _shell-hooks "repos/$repo_name")
+        case "$said" in "Hooks left alone in "*) left=yes ;; esac
+        [ -z "$said" ] || echo "$said"
       done <<< "$repo_names"
-      echo "Every repository under repos/ has the shell's hooks: gitleaks on the staged files and the message check, its own prek hooks alongside when it carries a config."
+      if [ -z "$left" ]; then echo "Every repository under repos/ has the shell's hooks: gitleaks on the staged files and the message check, its own prek hooks alongside when it carries a config."
+      else echo "The other repositories under repos/ have the shell's hooks: gitleaks on the staged files and the message check, their own prek hooks alongside when they carry a config."; fi
     fi
     if [ -n "$push" ]; then echo "Hooks installed. They run on every save, and the pre-push ones before every push."
     else echo "Hooks installed. They run on every save."; fi
@@ -6393,6 +6415,16 @@ _shell-hooks dir="":
     if [ -n "$main_root" ] && [ -f "$main_root/Justfile" ]; then root=$(cd "$main_root" && pwd -P); fi
     root_q=$(printf '%s' "$root" | sed "s/'/'\\\\''/g")
     hooks=$(git -C "$code" rev-parse --path-format=absolute --git-path hooks 2>/dev/null) || exit 0
+    # A repository's hooks belong to the shell that holds its .git. A temporary
+    # copy of a shell whose $code still reaches the real repository (a link)
+    # wrote the copy's Justfile into it, and once the copy was deleted every
+    # commit there failed (n-930ea6). Such a repository is left alone, and said.
+    common=$(git -C "$code" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || exit 0
+    common=$(cd "$common" 2>/dev/null && pwd -P) || exit 0
+    case "$common/" in
+      "$root"/*) ;;
+      *) echo "Hooks left alone in $code: its repository is $(dirname "$common"), which this folder ($root) does not hold (a temporary copy of the shell?). just hooks-install in the shell that holds it writes them."; exit 0 ;;
+    esac
     mkdir -p "$hooks"
     # A prek registration in the repository's git config (prek 0.6.1; _prek-hooks
     # says why) runs beside the files below, and it moves with .git: in a

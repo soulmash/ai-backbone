@@ -349,7 +349,11 @@ of the other. `group-add`, `group-strip` and `group-repair` install these
 hooks, `just hooks-install` refreshes them in every repository under `repos/`,
 `just hooks-install <name>` one named one, and a save in the repository does
 too. The hooks always name the shell's own folder, even when a temporary
-worktree of the shell (a delegate job's) writes them. A never-push repository
+worktree of the shell (a delegate job's) writes them. A temporary copy of the
+shell whose `repos/<name>` still reaches a repository the copy does not hold
+(a link to the real one) leaves that repository's hooks alone and says so, and
+`just doctor` names a repository whose hook runs a shell's `Justfile` that is
+gone, since every commit there fails. A never-push repository
 keeps its refusing pre-push hook through all of it. For every repository whose `visibility` is `public`, also turn on the forge's own
 secret scanning and push protection. That server-side second net complements the
 local gate; it does not replace it.

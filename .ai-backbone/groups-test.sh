@@ -1266,6 +1266,26 @@ check "group-repair puts the shell's hooks back in the repository" \
 rm -f repos/plain/.git/hooks/pre-commit
 check "hooks-install with no name refreshes every repository's hooks" \
   "just hooks-install > '$tmp/gh48-install.out' 2>&1 && [ -x repos/plain/.git/hooks/pre-commit ] && [ -x repos/configured/.git/hooks/pre-commit ] && grep -q 'Every repository under repos/' '$tmp/gh48-install.out'"
+# A temporary copy of the shell whose repos/<name> still reaches the real
+# repository: its hooks-install wrote the copy's Justfile into that repository,
+# and once the copy was deleted every commit there failed (n-930ea6). The copy
+# leaves a repository it does not hold alone and says so; one it holds gets
+# the hooks as before. doctor names a hook whose Justfile is gone.
+gh48_copy="$tmp/gh48-copy"
+cp -R "$gh48" "$gh48_copy" && rm -rf "$gh48_copy/repos/plain" && ln -s "$gh48/repos/plain" "$gh48_copy/repos/plain"
+# The hooks name real paths: macOS hands out its temp folder through a link.
+gh48_r=$(pwd -P); gh48_copy_r=$(cd "$gh48_copy" && pwd -P)
+gh48_before=$(cksum < repos/plain/.git/hooks/pre-commit)
+check "hooks-install from a temporary copy of the shell leaves a repository the copy does not hold alone, and says so" \
+  "( cd '$gh48_copy' && just hooks-install > '$tmp/gh48-copy.out' 2>&1 ) && grep -q '^Hooks left alone in repos/plain: ' '$tmp/gh48-copy.out' && ! grep -q 'Every repository under repos/' '$tmp/gh48-copy.out' && [ \"\$(cksum < repos/plain/.git/hooks/pre-commit)\" = '$gh48_before' ] && ! grep -rqF '$gh48_copy_r' repos/plain/.git/hooks && grep -qF '$gh48_copy_r/Justfile' '$gh48_copy/repos/configured/.git/hooks/pre-commit'"
+check "and with the repository's name it refuses, writing nothing" \
+  "( cd '$gh48_copy' && ! just hooks-install plain > '$tmp/gh48-copy-one.out' 2>&1 ) && grep -q '^Hooks left alone in repos/plain: ' '$tmp/gh48-copy-one.out' && [ \"\$(cksum < repos/plain/.git/hooks/pre-commit)\" = '$gh48_before' ]"
+rm -rf "$gh48_copy"
+sed "s|$gh48_r/Justfile|$gh48_copy_r/Justfile|" repos/configured/.git/hooks/commit-msg > "$tmp/gh48-gone" && cat "$tmp/gh48-gone" > repos/configured/.git/hooks/commit-msg
+check "doctor names a repository whose hook runs a Justfile that is gone" \
+  "says '^  warn  repos/configured: its commit-msg hook runs $gh48_copy_r/Justfile, which is gone' just doctor && ! says 'repos/plain: its' just doctor"
+just hooks-install configured >/dev/null 2>&1
+check "and is quiet about it once hooks-install wrote it again" "! says 'which is gone' just doctor"
 cd "$root" || exit 1
 
 # The backbone's own repository in a group (2026-11-23): found under repos/ by

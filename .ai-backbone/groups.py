@@ -1769,7 +1769,7 @@ def audit_repository(root, repo, justfiles, note_dirs, now):
             if fenced:
                 continue
             words = [audit_path_word(word) for word in AUDIT_PATH.findall(line)]
-            links = [urllib.parse.unquote(re.split(r"[#?]", link, 1)[0])
+            links = [urllib.parse.unquote(re.split(r"[#?]", link, maxsplit=1)[0])
                      for link in AUDIT_LINK.findall(re.sub(r"(`+).*?\1", "", line))
                      if not link.startswith(("#", "/")) and not AUDIT_SCHEME.match(link)]
             words += links

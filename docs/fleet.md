@@ -505,8 +505,11 @@ page would pass 40 lines, the blank lines between sections go.
 | Last 24 hours | `fleet.log`: how many jobs were ACCEPTED and how many STOPped, and the newest eight by their title |
 | Suggestion | one line, the first that applies: a hot machine, a disk under 1.5 times its floor, a pool the quota holds, an empty queue (REFILL off), three or more jobs waiting on one repository past `MAX_PER_REPO`, jobs stopped in the last day, something waiting for approval, the first owner task |
 
-With no `.ai-backbone/fleet.conf` the fleet's sections (lanes, up next, the
-quota and machine rows, the last 24 hours) are left out and the page says so.
+If `FLEET_CONF` (by default `.ai-backbone/fleet.conf`) is missing or does not load, the panel
+still checks `$FLEET_HOME/run` (by default `~/.cache/ai-backbone/fleet/run`)
+for live lanes. It names both paths and omits queues, quota, machine and
+history. In JSON, live lanes count as a fleet, with `queues` and `last_24h`
+set to `null` until a config is available.
 `just panel --json` prints the same as one object (`lanes`, `queues`,
 `limits`, `approvals`, `owner_tasks`, `last_24h`, `suggestion`, `extra`).
 A project adds sections of its own with a `panel-extra` recipe in its

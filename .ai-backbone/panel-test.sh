@@ -79,7 +79,19 @@ printf 'hot=yes\nreason=load 30 on 8 CPUs\nat=%s\n' "$(date +%s)" > "$ph/monitor
 pnl "$pn/fleet.conf" "$pp" > "$pn/hot.out" 2>&1
 check "a hot machine is the suggestion, and the machine row says HOT" \
   "grep -qxF '| Makine | HOT, yeni iş başlamaz: load 30 on 8 CPUs |' '$pn/hot.out' && grep -q '^\*\*Öneri:\*\* Makine sıcak' '$pn/hot.out'"
+printf 'pid=99999999\n' > "$ph/run/stale"
+pnl "$pn/missing.conf" "$pp" > "$pn/live.out"
+pnl "$pn/missing.conf" "$pp" --json > "$pn/live.json"
+check "without config the live lane still appears, without invented queues or cleanup" \
+  "grep -qxF '| Panel tarifi | alpha | web | 12 dk |' '$pn/live.out' && ! grep -q 'Filo yok' '$pn/live.out' && test -f '$ph/run/stale' && grep -q '\"fleet\": true' '$pn/live.json' && grep -q '\"queues\": null' '$pn/live.json' && grep -q '\"last_24h\": null' '$pn/live.json'"
+printf 'exit 1\n' > "$pn/broken.conf"
+pnl "$pn/broken.conf" "$pp" > "$pn/broken.out"
+check "a config that does not load still leaves the live lane on the panel" \
+  "grep -qxF '| Panel tarifi | alpha | web | 12 dk |' '$pn/broken.out' && ! grep -q 'Filo yok' '$pn/broken.out'"
 kill "$pn_pid" 2>/dev/null; wait "$pn_pid" 2>/dev/null
+pnl "$pn/missing.conf" "$pp" > "$pn/gone.out"
+check "dead lanes do not count and the Turkish panel names both paths" \
+  "grep -F '$pn/missing.conf' '$pn/gone.out' | grep -Fq '$ph/run' && ! grep -q '^### Hatlar' '$pn/gone.out'"
 # The empty state: a fleet with a pool and nothing in it, a project with nothing waiting.
 pe="$pn/empty"; mkdir -p "$pe/proj" "$pe/home"
 printf '| brain_lang | tr |\n' > "$pe/proj/AGENTS.md"
@@ -91,10 +103,12 @@ check "an empty fleet and project: each section says it is empty, and the sugges
 px="$pn/extra"; mkdir -p "$px"
 printf '| brain_lang | en |\n' > "$px/AGENTS.md"
 printf "import '%s/.ai-backbone/core.just'\n\npanel-extra:\n    @echo 'EXTRA: the project says hello'\n" "$root" > "$px/Justfile"
-env FLEET_CONF="$px/none.conf" just -f "$px/Justfile" panel > "$px/out" 2>&1; px_rc=$?
-env FLEET_CONF="$px/none.conf" just -f "$px/Justfile" panel --json > "$px/json" 2>&1
+env HOME="$px" FLEET_HOME="" FLEET_CONF="$px/none.conf" just -f "$px/Justfile" panel > "$px/out" 2>&1; px_rc=$?
+env HOME="$px" FLEET_HOME="" FLEET_CONF="$px/none.conf" just -f "$px/Justfile" panel --json > "$px/json" 2>&1
+check "no fleet names the selected config and default run directory together" \
+  "grep -F '$px/none.conf' '$px/out' | grep -Fq '$px/.cache/ai-backbone/fleet/run'"
 check "with no fleet, just panel leaves the fleet's sections out and still shows the rest" \
   "[ $px_rc = 0 ] && grep -q '^_No fleet here' '$px/out' && ! grep -qE '^### (Lanes|Up next|Last 24)' '$px/out' && grep -qx '### Limits' '$px/out' && grep -qE '^\| Disk \| (LOW: )?[0-9]+ GB free \|$' '$px/out' && grep -qx '### Waiting for you' '$px/out' && grep -q '^\*\*Suggestion:\*\* ' '$px/out'"
 check "a project's panel-extra recipe is printed at the end, and is the extra in --json" \
   "[ \"\$(tail -1 '$px/out')\" = 'EXTRA: the project says hello' ] && grep -q '\"extra\": \"EXTRA: the project says hello\"' '$px/json' && grep -q '\"fleet\": false' '$px/json'"
-check "just panel refuses an option it does not know" "! env FLEET_CONF='$px/none.conf' just -f '$px/Justfile' panel --nope > '$px/nope' 2>&1 && grep -q 'only option' '$px/nope'"
+check "just panel refuses an option it does not know" "! env FLEET_HOME='$px/state' FLEET_CONF='$px/none.conf' just -f '$px/Justfile' panel --nope > '$px/nope' 2>&1 && grep -q 'only option' '$px/nope'"

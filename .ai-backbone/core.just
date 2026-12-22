@@ -5240,7 +5240,7 @@ fleet-watch: (_requires-wsl "fleet-watch")
 # machine), what waits for the maintainer's word (draft specs, notes whose
 # status says a decision waits), the lines of brain/owner-tasks.md, the last
 # 24 hours' accepted and stopped jobs, and one suggestion. With no fleet config
-# the fleet's sections are left out. --json prints the same as one object. A
+# only the live lanes are left of the fleet's sections. --json prints the same as one object. A
 # project's own sections: a panel-extra recipe in its Justfile, whose output
 # goes at the end. fleet.sh draws it; docs/fleet.md says what each row reads.
 # The maintainer's one screen: lanes, queues, limits, what waits on you, the last day, one suggestion · just panel [--json]

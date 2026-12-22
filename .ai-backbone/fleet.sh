@@ -2,7 +2,7 @@
 # The fleet (spec 050): many `just delegate` jobs from a queue, one machine.
 #
 #   fleet.sh status                  one page: running jobs, quota, queues, today's events (`just fleet`)
-#   fleet.sh panel [--json]          the maintainer's one screen, in brain_lang (`just panel`; no config: the fleet's part left out)
+#   fleet.sh panel [--json]          the maintainer's one screen, in brain_lang (live lanes even without config)
 #   fleet.sh init                    write the config from the example (FLEET_EXAMPLE)
 #   fleet.sh dispatch                one pass: start queued jobs while their pool has free slots
 #   fleet.sh govern                  one pass of the quota governor: read each pool's usage, write its allowance
@@ -129,8 +129,9 @@ lanes() {   # the live lanes, "<job> <pool> <repo> <started>" a line; a dead one
     pid=$(sed -n 's/^pid=//p' "$f")
     if [ -n "$pid" ] && alive_lane "$pid"; then
       printf '%s %s %s %s\n' "$(basename "$f")" "$(sed -n 's/^pool=//p' "$f")" "$(sed -n 's/^repo=//p' "$f")" "$(sed -n 's/^started=//p' "$f")"
-    else rm -f "$f"; fi
+    elif [ "${1:-}" != read-only ]; then rm -f "$f"; fi
   done
+  [ "${1:-}" = read-only ] && return 0
   ports_held > /dev/null
 }
 started_today() { local n; n=$(ls "$J/started/$(today)" 2>/dev/null | grep -c "^$1--.*\.job$"); echo "${n:-0}"; }
@@ -2236,8 +2237,8 @@ hold_awake() {
 }
 # ── the panel (the owner, 2026-11-28): the maintainer's one screen, short tables in brain_lang ──
 # just panel runs it from the project's root. The fleet's half (lanes, queues, quota, machine,
-# the last day's events) is read here, one tab-separated record a line, and only when a config
-# exists; the rest (specs, notes, owner tasks) the renderer reads from the project itself.
+# the last day's events) is read here, one tab-separated record a line. Without config
+# only live lanes are available. The renderer reads specs, notes and tasks from the project.
 # PANEL_PY names the Python (just _py); PANEL_EXTRA a file whose text goes at the end (the
 # project's optional panel-extra recipe); PANEL_ROOT the project (default: here).
 job_title() {  # a job file: its Title: line, else its first words
@@ -2245,12 +2246,8 @@ job_title() {  # a job file: its Title: line, else its first words
   [ -n "$t" ] || t=$(body "$1" | grep -m1 . | cut -c1-80)
   printf '%s' "$t" | tr '\t' ' '
 }
-panel_data() {
-  local j p r s t f pool worker max n prio
-  printf 'conf\t%s\nhome\t%s\nlog\t%s\ndisk_min\t%s\nmax_per_repo\t%s\nrefill\t%s\n' \
-    "$FLEET_CONF" "$FLEET_HOME" "$FLOG" "$DISK_MIN_GB" "$MAX_PER_REPO" "$REFILL"
-  # what the running lanes' builds will still write, once a repository has a measured peak
-  [ -s "$FLEET_HOME/build-peak" ] && printf 'disk_reserved\t%s\n' "$(gb_of "$(reserved_kb)")"
+panel_lanes() {
+  local j p r s t f
   while read -r j p r s; do
     [ -n "$j" ] || continue
     t=""
@@ -2260,8 +2257,16 @@ panel_data() {
     done
     printf 'lane\t%s\t%s\t%s\t%s\t%s\n' "$j" "$p" "$(basename "$r")" "$s" "$(printf '%s' "$t" | tr '\t' ' ')"
   done <<EOF
-$(lanes)
+$(lanes read-only)
 EOF
+}
+panel_data() {
+  local f p pool worker max n prio
+  printf 'conf\t%s\nhome\t%s\nlog\t%s\ndisk_min\t%s\nmax_per_repo\t%s\nrefill\t%s\n' \
+    "$FLEET_CONF" "$FLEET_HOME" "$FLOG" "$DISK_MIN_GB" "$MAX_PER_REPO" "$REFILL"
+  # what the running lanes' builds will still write, once a repository has a measured peak
+  [ -s "$FLEET_HOME/build-peak" ] && printf 'disk_reserved\t%s\n' "$(gb_of "$(reserved_kb)")"
+  panel_lanes
   for pool in $POOLS; do
     case "$pool" in *[!a-z0-9_]*) continue ;; esac
     worker=$(pool_var WORKER "$pool"); max=$(int_or "$(pool_var MAX "$pool")" 0)
@@ -2278,8 +2283,12 @@ EOF
 panel() {
   local data py=${PANEL_PY:-$(fleet_py || echo python3)} rc
   data=$(mktemp "${TMPDIR:-/tmp}/fleet-panel.XXXXXX") || exit 1
-  if [ -n "${FLEET_CONF:-}" ] && [ -f "$FLEET_CONF" ]; then ( load_conf; panel_data ) > "$data" 2> /dev/null; fi
-  "$py" - "$(native_path "$data")" "$@" <<'PY'
+  if [ -f "${FLEET_CONF:-}" ]; then
+    ( load_conf; panel_data ) > "$data" 2> /dev/null
+  fi
+  # No config, or one that does not load: the live lanes are still there to see.
+  [ -s "$data" ] || panel_lanes > "$data" 2> /dev/null
+  FLEET_HOME="$(native_path "$FLEET_HOME")" "$py" - "$(native_path "$data")" "$@" <<'PY'
 import datetime as dt
 import glob
 import json
@@ -2291,7 +2300,8 @@ import time
 
 TEXT = {
     "en": {
-        "title": "Panel", "no_fleet": "No fleet here (.ai-backbone/fleet.conf): lanes, queues and the last 24 hours are left out.",
+        "title": "Panel", "no_fleet": "No fleet here. Checked config {conf} and live lanes in {run}.",
+        "live_only": "No usable config at {conf}. Showing live lanes from {run} only.",
         "lanes": "Lanes: {n} running", "lanes_cols": ["Job", "Pool", "Repo", "Time"], "lanes_none": "_Nothing running._",
         "queue": "Up next", "queue_cols": ["Pool", "Running", "Queued", "First 5 (★ priority)"], "queue_none": "_No pools._",
         "more": "+{n} more", "limits": "Limits", "limits_cols": ["What", "State"],
@@ -2321,7 +2331,8 @@ TEXT = {
         "s_ok": "All is well; nothing waits for you.",
     },
     "tr": {
-        "title": "Admin tablosu", "no_fleet": "Filo yok (.ai-backbone/fleet.conf): hatlar, sıra ve son 24 saat atlandı.",
+        "title": "Admin tablosu", "no_fleet": "Filo yok. Ayarlar için {conf}, çalışan hatlar için {run} kontrol edildi.",
+        "live_only": "{conf} bulunamadı ya da okunamadı. Yalnızca {run} içindeki çalışan hatlar gösteriliyor.",
         "lanes": "Hatlar: {n} iş çalışıyor", "lanes_cols": ["İş", "Havuz", "Repo", "Süre"], "lanes_none": "_Çalışan iş yok._",
         "queue": "Sıradakiler", "queue_cols": ["Havuz", "Çalışan", "Sırada", "İlk 5 (★ öncelikli)"], "queue_none": "_Havuz yok._",
         "more": "+{n} daha", "limits": "Limitler", "limits_cols": ["Ne", "Durum"],
@@ -2703,8 +2714,8 @@ if xf and os.path.isfile(xf):
 if as_json:
     print(json.dumps({
         "lang": "tr" if lang == "tr" else "en", "at": dt.datetime.fromtimestamp(now).strftime("%Y-%m-%d %H:%M"),
-        "fleet": has_fleet,
-        "lanes": [{k: x[k] for k in ("job", "pool", "repo", "minutes", "title")} for x in lanes] if has_fleet else None,
+        "fleet": has_fleet or bool(lanes),
+        "lanes": [{k: x[k] for k in ("job", "pool", "repo", "minutes", "title")} for x in lanes] if has_fleet or lanes else None,
         "queues": [{k: p[k] for k in ("pool", "worker", "max", "running", "queued", "room", "next")} for p in pools] if has_fleet else None,
         "limits": {"quota": quota, "disk_free_gb": disk, "disk_reserved_gb": disk_reserved, "disk_min_gb": disk_min or None, "machine": machine},
         "approvals": approvals, "owner_tasks": owner,
@@ -2717,9 +2728,12 @@ if as_json:
 # them while the page fits in 40 lines; past that, none: a heading ends a table anyway.
 parts = [["## {} · {}".format(T["title"], dt.datetime.fromtimestamp(now).strftime("%Y-%m-%d %H:%M"))]]
 if not has_fleet:
-    parts.append(["_" + T["no_fleet"] + "_"])
-else:
+    notice = T["live_only" if lanes else "no_fleet"]
+    parts.append(["_" + notice.format(conf=os.getenv("FLEET_CONF") or "(FLEET_CONF unset)",
+                                     run=os.path.join(os.environ["FLEET_HOME"], "run")) + "_"])
+if has_fleet or lanes:
     parts.append(["### " + T["lanes"].format(n=len(lane_rows))] + (table(T["lanes_cols"], lane_rows) if lane_rows else [T["lanes_none"]]))
+if has_fleet:
     parts.append(["### " + T["queue"]] + (table(T["queue_cols"], queue_rows) if queue_rows else [T["queue_none"]]))
 parts.append(["### " + T["limits"]] + table(T["limits_cols"], limit_rows, 200))
 parts.append(["### " + T["approvals"]] + (table(T["approvals_cols"], approval_rows) if approval_rows else [T["approvals_none"]]))

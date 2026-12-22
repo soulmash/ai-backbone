@@ -173,6 +173,27 @@ mv repos/shell "$tmp/g68-shell-project"
 just save shell 'chore: tool change 2' >/dev/null 2>&1
 git init -q --bare "$tmp/g48-shell.git"
 git remote add origin "$tmp/g48-shell.git"
+# n-b48df4: publishing a project leaves the shell's commits on this machine.
+g48_branch=$(git symbolic-ref --short HEAD)
+git push -q origin "HEAD~2:refs/heads/$g48_branch"
+out=$(just publish alpha 2>&1); rc=$?
+check "group publish ends with the shell count and command and leaves its remote alone" \
+  '[ "$rc" = 0 ] && [ "$(tail -1 <<<"$out")" = "2 shell commits were not published. Run just publish shell to send them." ] && [ "$(git -C "$tmp/g48-shell.git" rev-parse "$g48_branch")" = "$(git rev-parse HEAD~2)" ]'
+mv "$tmp/g68-shell-project" repos/shell
+out=$(just publish alpha 2>&1); rc=$?
+check "group publish explains a project named shell instead of recommending the wrong command" \
+  '[ "$rc" = 0 ] && [[ "$out" = *"2 shell commits were not published."*"project named shell"* ]] && [[ "$out" != *"just publish shell"* ]]'
+mv repos/shell "$tmp/g68-shell-project"
+git config ai-backbone.local-only true
+out=$(just publish alpha 2>&1); rc=$?
+check "group publish does not count the commits of a local-only shell" \
+  '[ "$rc" = 0 ] && [[ "$out" != *"not published"* ]]'
+git config --unset ai-backbone.local-only
+git update-ref -d "refs/remotes/origin/$g48_branch"
+out=$(just publish alpha 2>&1); rc=$?
+check "group publish counts the commits of a shell branch never sent" \
+  '[ "$rc" = 0 ] && [ "$(tail -1 <<<"$out")" = "$(git rev-list --count HEAD) shell commits were not published. Run just publish shell to send them." ]'
+git fetch -q origin
 g48_alpha_remote=$(git -C "$tmp/g48-alpha.git" rev-parse main)
 g48_beta_remote=$(git -C "$tmp/g48-beta.git" rev-parse main)
 # Git Bash hands git that remote as C:/...; on Windows it is a folder of this

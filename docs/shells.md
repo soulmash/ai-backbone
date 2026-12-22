@@ -337,7 +337,10 @@ publish-on-send promise reads the repository's own `ai-backbone.publish-on-save`
 setting, not the shell's. Publish pushes only
 that repository's current branch to `origin`, after scanning its outgoing commits,
 messages, file and branch names, and tags with the same gate as a single-project
-shell. The private-name lists are both `brain/private-names.txt` for the whole
+shell. When the shell's current branch holds commits `origin` is not known to
+have, the last line gives the unpublished shell commit count. Use
+`just publish shell` to send them unless a project named `shell` takes that name.
+The private-name lists are both `brain/private-names.txt` for the whole
 shell and `brain/<name>/private-names.txt` for that project; either can refuse
 the push without printing the matched value.
 Every repository also carries the shell's own hooks in its `.git` — never a

@@ -6140,6 +6140,25 @@ _publish-group name:
     git -C "$code" push -q -u origin HEAD --follow-tags
     echo "  project $1 ($branch) -> origin"
     just _msg published
+    # Compare only the branch that publish shell would send, without fetching.
+    # Quiet where publish shell itself refuses: a local-only shell, a worker's branch.
+    [ -e .git ] && git remote get-url origin >/dev/null 2>&1 || exit 0
+    [ -z "$(just _local-only)" ] || exit 0
+    host=$(git symbolic-ref -q --short HEAD) || exit 0
+    case "$host" in delegate/*) exit 0 ;; esac
+    # A branch never sent has no copy on origin; what no remote branch holds is counted.
+    ahead=$(git rev-list --count "refs/remotes/origin/$host..HEAD" 2>/dev/null) ||
+      ahead=$(git rev-list --count HEAD --not --remotes=origin 2>/dev/null) || exit 0
+    case "$ahead" in
+      0) exit 0 ;;
+      1) note="1 shell commit was not published."; them=it ;;
+      *) note="$ahead shell commits were not published."; them=them ;;
+    esac
+    if just _group-names | grep -Fx shell >/dev/null || [ -e repos/shell/.git ]; then
+      echo "$note A project named shell takes the shell command."
+    else
+      echo "$note Run just publish shell to send $them."
+    fi
 
 # `just publish` in a shell (spec 047): repo/ to its public remote, after the
 # scan of everything that leaves; then the shell to its own private remote,

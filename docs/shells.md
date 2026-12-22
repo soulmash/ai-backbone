@@ -310,6 +310,10 @@ just save shell "chore: what changed"   # the shell's own files, no repository
 just publish shell                 # the shell to its own remote, no repository
 ```
 
+In a group, `just delegate` works only on member repositories. Edit the
+shell's own files directly in its worktree. For a member job, run
+`just delegate <name> "the task"` from the checkout containing `repos/<name>/`.
+
 `just save <name>` also takes the shell's own files that changed (its
 Justfile, `.gitignore`, `AGENTS.md`, `.ai-backbone/`, `docs/rules/` and the
 like) into the shell's commit. `shell` names the shell itself unless a

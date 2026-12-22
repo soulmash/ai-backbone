@@ -2213,6 +2213,10 @@ delegate task="" fork-task="": (_requires-wsl "delegate")
       group_name="$task"
       if [ -n "${2:-}" ]; then task="$2"; else task="$1"; group_name=""; fi
       if [ -z "$task" ]; then echo "refuses: name the task"; exit 1; fi
+      if [ "$group_name" = . ] || { [ "$group_name" = shell ] && ! just _group-names | grep -Fx shell >/dev/null; } || { [ -z "$group_name" ] && [ ! -d repos ]; }; then
+        echo 'refuses: delegate only runs on group members. Edit the shell directly in this worktree. For a member, run just delegate <name> "<task>" from the shell containing repos/<name>.' >&2
+        exit 1
+      fi
       group_name=$("$(just _py)" .ai-backbone/groups.py resolve "$group_name")
       just _group-init
       group_py=$(just _py)

@@ -42,6 +42,8 @@ With `WORKER` set to `grok`, `claude`, `opencode`, `kimi` or `agy`, this session
    upstream's toolchain and commits with git directly; it never pushes or posts.
    A changed rules digest stops the job before a branch is created.
    In a `layout = "group"` shell, use `just delegate <project-name> "<task>"`.
+   Run it from the checkout containing `repos/<project-name>/`. For work on
+   the group shell itself, edit its files directly in the shell worktree.
    The worker runs in that project's `repos/<name>/`. Locks are per working
    tree: two projects can run jobs at once, a second job in one project folder
    is refused, and each worktree of it (a fleet lane) holds a lock of its own.

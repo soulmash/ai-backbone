@@ -312,6 +312,20 @@ printf 'worker finished\n'
 EOF
 chmod +x "$tmp/f47-bin/group-worker"
 mkdir -p "$tmp/g48-home"
+# A shell worktree carries the member table but no ignored repos/ directory.
+desk="$tmp/g48-desk"
+mkdir -p "$desk"
+cp -R Justfile .ai-backbone "$desk/"
+sed '/^\[repos.beta\]/,$d' .ai-backbone/project.toml > "$desk/.ai-backbone/project.toml"
+refuses_shell_job() {
+  env WORKER=grok WORKER_BIN="$tmp/f47-bin/group-worker" FAKE_GROUP_LOG="$tmp/g48-self" \
+    just --justfile "$desk/Justfile" --working-directory "$desk" delegate "$@" 'edit the desk' > "$tmp/says.out" 2>&1 && return 1
+  grep -qF "delegate only runs on group members. Edit the shell directly" "$tmp/says.out" &&
+    [ ! -e "$tmp/g48-self.cwd" ]
+}
+check "delegate explains an unnamed job in a shell worktree without repos" "refuses_shell_job"
+check "delegate refuses an explicit dot target in a group" "refuses_shell_job ."
+check "delegate says the same for the target shell when no project has that name" "refuses_shell_job shell"
 # beta keeps the stub an older _group-init wrote; the worker must not read it
 # as a rule that sends it back to the shell.
 cp docs/rules/beta.md "$tmp/g48-beta-rules"

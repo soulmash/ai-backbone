@@ -1039,6 +1039,51 @@ check "fleet-uninstall deletes the three tasks and removes the six files install
   "( for n in dispatch govern monitor; do grep -qx \"/Delete /TN ai-backbone-fleet-\$n /F\" '$fl/schtasks.log' || exit 1; done ) && [ ! -s '$fl/schtasks.loaded' ] && [ ! -e '$fl_td' ] && [ \"\$(grep -c '^removed' '$fl/uninst-win.out')\" = 6 ] && [ ! -e '$fl_ih/timers.installed' ]"
 check "and uninstalling again says nothing is installed" "says 'nothing to remove' fli '$fl_wh' MINGW64_NT-10.0 uninstall"
 
+# The project's own watchers (issue #66): a timer each, on every system; their lines in fleet.log.
+fl_wt="$fl/watchers"; mkdir -p "$fl_wt/p"; fl_wc="$fl_wt/p/fleet.conf"; fl_wl="$fl_wt/logs/fleet.log"
+fl_wconf() { printf 'POOLS=""\nLOG_DIR="%s"\nWATCHERS="\n%s\n"\n' "$fl_wt/logs" "$1" > "$fl_wc"; }
+flw() { env -u XDG_CONFIG_HOME HOME="$fl_wt/home" FLEET_OS="${fl_wos:-Linux}" FLEET_HOME="$fl_wt/state" FLEET_CONF="$fl_wc" FLEET_QUIET=1 FL="$fl" PATH="$fl/devbin:$PATH" bash "$fleet_sh" "$@"; }
+fl_wconf "news 1800 cat news
+# a comment
+broken 60 exit 3"
+for fl_wos in Darwin Linux MINGW64_NT-10.0; do
+  case "$fl_wos" in
+    Darwin) fl_wf="$fl_wt/home/Library/LaunchAgents/ai-backbone.fleet.watch-news.plist"; fl_wi='<integer>1800</integer>' ;;
+    Linux) fl_wf="$fl_wt/home/.config/systemd/user/ai-backbone-fleet-watch-news.timer"; fl_wi=OnUnitActiveSec=1800 ;;
+    *) fl_wf="$fl_wt/state/timers/ai-backbone-fleet-watch-news.xml"; fl_wi='<Interval>PT1800S</Interval>' ;;
+  esac
+  fl_wconf "news 1800 cat news
+# a comment
+broken 60 exit 3"
+  flw install > "$fl_wt/install.out" 2>&1
+  check "fleet-install on $fl_wos gives a project's watcher a timer with its own interval" "grep -qF '$fl_wi' '$fl_wf' && grep -qF watch-broken '$fl_wt/state/timers.installed'"
+  fl_wconf "news 1800 cat news"
+  flw install > "$fl_wt/install.out" 2>&1
+  check "and on $fl_wos a watcher taken out of the config loses its timer, the other keeps its own" \
+    "grep -q '^removed .*watch-broken' '$fl_wt/install.out' && ! grep -q watch-broken '$fl_wt/state/timers.installed' && [ -f '$fl_wf' ]"
+  flw uninstall > /dev/null 2>&1
+done
+fl_wos=Linux
+fl_wconf "news 1800 cat news
+broken 60 exit 3"
+: > "$fl_wt/p/news"; flw watch:news
+check "a watcher that prints nothing writes nothing" "[ ! -s '$fl_wl' ]"
+flw watch > "$fl_wt/woke" 2> /dev/null & fl_wp=$!; sleep 1
+printf 'waits | a/b#1 | $(x) "q"\nnews | a/b#2\n' > "$fl_wt/p/news"; flw watch:news
+check "each line it prints is a WATCH line in fleet.log, as printed, and wakes fleet-watch" \
+  "[ \"\$(cut -c18- '$fl_wl')\" = \"\$(sed 's/^/news WATCH /' '$fl_wt/p/news')\" ] && fl_until '! kill -0 $fl_wp 2>/dev/null' && grep -q 'news WATCH waits' '$fl_wt/woke'"
+suite_stop "$fl_wp"
+flw watch:broken; flw watch:broken
+check "a watcher that starts to fail says so once, and the status page shows its exit code" \
+  "[ \"\$(grep -c 'broken WATCH failed (exit 3)' '$fl_wl')\" = 1 ] && says 'broken  *every 60 s: ran 0m ago, exit 3' flw status"
+touch -t 202001010000 "$fl_wt/state/watchers/news"
+check "and a watcher whose timer stopped is shown LATE" "says 'news .*, LATE' flw status"
+for fl_wb in "Bad 60 true" "fast 5 true" "empty 60" "twice 60 true
+twice 90 true"; do
+  fl_wconf "$fl_wb"
+  check "fleet-install refuses the watcher line '$(printf '%s' "$fl_wb" | tail -n 1)' and writes no timer" "! flw install > '$fl_wt/install.out' 2>&1 && grep -q '^WATCHERS: ' '$fl_wt/install.out' && [ ! -e '$fl_wt/state/timers.installed' ]"
+done
+
 # A timer runs the installed copy; after a backbone update its pass installs the project's.
 # k23: Claude Code sets MSYS_NO_PATHCONV=1, so a bare /c/... would reach the native just
 # unconverted (os error 267). native_path, taken out of fleet.sh, must answer a folder and a

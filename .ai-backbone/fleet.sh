@@ -71,7 +71,7 @@ load_conf() {
   QUOTA_TIMEOUT_SEC=120 LOAD_PER_CPU_MAX=2 MEM_MIN_PCT=10 MOBILE_REPOS="" DEVICES_OFF_CMD=""
   REFILL=off REFILL_EVERY_MIN=60 REFILL_COUNT=4 REFILL_LOW=1 REFILL_FOCUS="" REFILL_PLANNER=""
   REFILL_PROMPT="" REFILL_MODEL="" REFILL_QUOTA_POOL="" REFILL_TIMEOUT_MIN=20
-  PORT_RANGE=20000-29999
+  PORT_RANGE=20000-29999 WATCHERS=""
   [ -n "${FLEET_CONF:-}" ] && [ -f "$FLEET_CONF" ] || { echo "fleet: no config at ${FLEET_CONF:-(FLEET_CONF unset)}; just fleet init writes one" >&2; exit 1; }
   # shellcheck disable=SC1090
   . "$FLEET_CONF"
@@ -1379,6 +1379,7 @@ status() {
   if [ "$REFILL" = on ]; then
     echo "  refill: on, a planner writes up to $(int_or "$REFILL_COUNT" 4) jobs when a queue holds $(int_or "$REFILL_LOW" 1) or fewer, at most every $(int_or "$REFILL_EVERY_MIN" 60) minutes a pool"
   else echo "  refill: off (REFILL=on in the config turns it on)"; fi
+  [ -z "$WATCHERS" ] || { echo; echo "Watchers:"; watcher_lines; }
   echo
   echo "Today:"
   if grep -q "^$(today) " "$FLOG" 2>/dev/null; then grep "^$(today) " "$FLOG" | tail -15 | cut -c12- | sed 's/^/  /'
@@ -1947,7 +1948,7 @@ reserve_text() {  # ", <n> GB reserved ..." once a repository has a peak, else n
 # never looks at a process list, so it cannot match its own command line (n-8e0eb9). The
 # event is the word after the date, the time and the job; the same word later in a line,
 # and an informational event (QUOTA-OK, HOT, COOL, a refused refill), wake nothing.
-WAKE_EVENTS="STOP READY REF-DRIFT REF-WRITE PUSH-WARN QUOTA-STOP QUOTA-SPARE QUOTA-HOLD DISK-LOW"
+WAKE_EVENTS="WATCH STOP READY REF-DRIFT REF-WRITE PUSH-WARN QUOTA-STOP QUOTA-SPARE QUOTA-HOLD DISK-LOW"
 wake_line() {
   awk -v w=" $WAKE_EVENTS " '{ e = $4; sub(/:$/, "", e); if (e != "" && (index(w, " " e " ") || (e == "LANE" && $5 == "DONE"))) { print; exit } }' "$1"
 }
@@ -2009,6 +2010,50 @@ EOF
   return 0
 }
 
+# ── the project's own watchers (issue #66): a command on a timer, not a loop in a session ──
+# WATCHERS in the config: "<name> <seconds> <command>" a line. Each line the command prints is
+# one WATCH line in fleet.log, which wakes `watch`; a command that prints nothing writes nothing.
+watchers() {  # the checked lines; 1 and the reason on a bad one
+  local name sec cmd seen=" "
+  while read -r name sec cmd; do
+    case "$name" in ''|'#'*) continue ;; esac
+    case "$name" in *[!a-z0-9-]*) echo "WATCHERS: '$name' is not a name of a-z, 0-9 and -" >&2; return 1 ;; esac
+    case "$seen" in *" $name "*) echo "WATCHERS: '$name' is there twice" >&2; return 1 ;; esac
+    { isint "$sec" && [ "$sec" -ge 60 ] && [ -n "$cmd" ]; } || { echo "WATCHERS: '$name' needs its seconds, 60 or more, and a command" >&2; return 1; }
+    seen="$seen$name "
+    printf '%s %s %s\n' "$name" "$sec" "$cmd"
+  done <<EOF
+$WATCHERS
+EOF
+}
+watcher_pass() {  # name
+  local job=$1 st=$FLEET_HOME/watchers/$1 name sec cmd="" line out rc old
+  while read -r name sec cmd; do [ "$name" = "$1" ] && break; done <<EOF
+$(watchers)
+EOF
+  [ -n "$cmd" ] || { echo "fleet: no watcher '$1' in $FLEET_CONF" >&2; return 1; }
+  lock_take "watch-$1" try || return 0
+  out=$(cd "$CONF_ROOT" && bash -c "$cmd" < /dev/null); rc=$?
+  printf '%s\n' "$out" | tr -d '\r' | while IFS= read -r line; do [ -z "$line" ] || event "WATCH $line"; done
+  old=$(cat "$st" 2> /dev/null)
+  # Said once, when it starts to fail: a watcher must not die in silence, nor repeat itself.
+  [ "$rc" = 0 ] || [ "$rc" = "$old" ] || event "WATCH failed (exit $rc): $LOG_DIR/timer-watch-$1.log"
+  mkdir -p "$FLEET_HOME/watchers" && echo "$rc" > "$st"
+  lock_drop "watch-$1"
+}
+watcher_lines() {  # the status page's lines
+  local name sec cmd st age
+  while read -r name sec cmd; do
+    [ -n "$name" ] || continue
+    st=$FLEET_HOME/watchers/$name
+    if [ ! -f "$st" ]; then printf '  %-10s every %s s: no run yet (just fleet-install)\n' "$name" "$sec"; continue; fi
+    age=$(( $(date +%s) - $(mtime "$st") ))
+    printf '  %-10s every %s s: ran %sm ago, exit %s%s\n' "$name" "$sec" "$((age / 60))" "$(cat "$st")" "$([ "$age" -le $((sec * 3)) ] || echo ', LATE')"
+  done <<EOF
+$(watchers 2>&1)
+EOF
+}
+
 # ── the scheduler: the fleet's timers, installed for this user ──
 # One line per timer: its name, seconds between runs, the fleet.sh command it runs.
 # Install and uninstall need nothing else.
@@ -2016,6 +2061,9 @@ fleet_timers() {
   echo "dispatch 60 dispatch"
   echo "govern 300 govern"
   echo "monitor 60 monitor"
+  local list name sec cmd
+  list=$(watchers) || return 1
+  [ -z "$list" ] || printf '%s\n' "$list" | while read -r name sec cmd; do echo "watch-$name $sec watch:$name"; done
 }
 os() { printf '%s' "${FLEET_OS:-$(uname)}"; }
 unit_esc() { printf '%s' "$1" | sed 's/%/%%/g'; }   # % starts a systemd specifier
@@ -2124,7 +2172,8 @@ put_file() {  # path text: written only when it differs; prints new, changed or 
 }
 fleet_install() {
   load_conf
-  local sys name sec cmd f g st g_st uid rec loaded
+  local sys name sec cmd f g st g_st uid rec loaded timers
+  timers=$(fleet_timers) || exit 2
   sys=$(os)
   case "$sys" in Darwin|Linux|MINGW*|MSYS*|CYGWIN*) ;;
     *) echo "fleet-install: $sys has no scheduler the fleet knows (launchd on macOS, systemd on Linux, Task Scheduler on Windows)"; exit 2 ;;
@@ -2172,15 +2221,19 @@ fleet_install() {
       echo "  $name every $sec s: $f ($st) and $g ($g_st)"
     fi
   done <<EOF
-$(fleet_timers)
+$timers
 EOF
+  # A timer install wrote before and does not write now: its watcher left the config.
+  [ ! -f "$rec" ] || while read -r f; do
+    grep -qxF -- "$f" "$rec.new" || drop_timer "$f"
+  done < "$rec"
   if [ "$sys" = Linux ]; then
     systemctl --user daemon-reload > /dev/null 2>&1 || echo "  systemctl --user daemon-reload failed: the files are written, the timers are not loaded"
     while read -r name sec cmd; do
       [ -n "$name" ] || continue
       systemctl --user enable --now "ai-backbone-fleet-$name.timer" > /dev/null 2>&1 || echo "  systemctl --user enable --now ai-backbone-fleet-$name.timer failed"
     done <<EOF
-$(fleet_timers)
+$timers
 EOF
     echo "  They run while you are logged in; to keep them running after you log out: loginctl enable-linger"
   fi
@@ -2191,9 +2244,20 @@ EOF
   echo "  Their own output: $LOG_DIR/timer-<name>.log; the events: $FLOG"
   echo "  What was written is listed in $rec; just fleet-uninstall removes exactly that."
 }
+drop_timer() {  # a file install wrote: unloaded and removed; anything without its mark is left
+  local base; base=$(basename "$1")
+  [ -f "$1" ] && grep -qF "$TIMER_MARK" "$1" || return 1
+  case "$base" in
+    *.plist) launchctl bootout "gui/$(id -u)/${base%.plist}" > /dev/null 2>&1 ;;
+    *.timer) systemctl --user disable --now "$base" > /dev/null 2>&1 ;;
+    *.service) systemctl --user stop "$base" > /dev/null 2>&1 ;;
+    *.xml) schtasks_ /Delete /TN "${base%.xml}" /F > /dev/null 2>&1 ;;
+  esac
+  rm -f "$1" && echo "removed $1"
+}
 fleet_uninstall() {
-  local sys rec f uid n=0 base units=0
-  sys=$(os); rec=$(timers_rec); uid=$(id -u)
+  local rec f n=0 units=0
+  rec=$(timers_rec)
   mkdir -p "$FLEET_HOME"
   # What install wrote, by its record; with no record, the fleet's own names that carry its mark.
   { [ -f "$rec" ] && cat "$rec"
@@ -2201,15 +2265,8 @@ fleet_uninstall() {
       "$(tasks_dir)"/ai-backbone-fleet-*.xml "$(tasks_dir)"/ai-backbone-fleet-*.sh 2>/dev/null
   } | sort -u > "$rec.todo"
   while read -r f; do
-    [ -f "$f" ] && grep -qF "$TIMER_MARK" "$f" || continue
-    base=$(basename "$f")
-    case "$base" in
-      *.plist) launchctl bootout "gui/$uid/${base%.plist}" > /dev/null 2>&1 ;;
-      *.timer) systemctl --user disable --now "$base" > /dev/null 2>&1; units=1 ;;
-      *.service) systemctl --user stop "$base" > /dev/null 2>&1; units=1 ;;
-      *.xml) schtasks_ /Delete /TN "${base%.xml}" /F > /dev/null 2>&1 ;;
-    esac
-    rm -f "$f" && { echo "removed $f"; n=$((n + 1)); }
+    drop_timer "$f" || continue
+    n=$((n + 1)); case "$f" in *.service) units=1 ;; esac
   done < "$rec.todo"
   rm -f "$rec.todo" "$rec"
   rmdir "$(tasks_dir)" 2> /dev/null   # install made it on Windows; only when nothing else is in it
@@ -2766,6 +2823,7 @@ case "$cmd" in
   _peak) load_conf; peak_note "$1" "$2" ;;
   _reserved) load_conf; reserved_kb ;;
   watch) watch ;;
+  watch:*) load_conf; watcher_pass "${cmd#watch:}" ;;
   refill) refill "${1:-}" ;;
   _prompt) load_conf; fill_prompt "$(refill_prompt_path)" "$1" "$(int_or "$REFILL_COUNT" 4)" "$FLEET_HOME/refill/$1.stage" ;;
   _sample) sample ;;

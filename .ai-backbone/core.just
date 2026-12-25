@@ -5227,7 +5227,7 @@ fleet-uninstall:
     exec bash .ai-backbone/fleet.sh uninstall
 
 # Waits for the fleet's next STOP, READY, LANE DONE, PUSH-WARN, QUOTA-STOP,
-# QUOTA-SPARE, QUOTA-HOLD or DISK-LOW line, prints it and exits, so a managing
+# QUOTA-SPARE, QUOTA-HOLD, DISK-LOW or WATCH line, prints it and exits, so a managing
 # session that runs it in the background is woken. It reads fleet.log from
 # where it started, never an older line, and never a process list.
 # Waits for the fleet's next event a managing session must see, prints it and exits · just fleet-watch

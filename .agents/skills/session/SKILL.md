@@ -43,7 +43,8 @@ pull request a stranger opens in our repository gets a first reply within one wo
 that misses its time gets a line in the journal saying why. The inbox only
 finds threads: a reply is drafted, checked and approved as any other post, and a
 worker's claim is never posted unchecked. During a long session, `just inbox
---new` prints only what changed since the last `--new`, so a loop can wake on it.
+--new` prints only what changed since the last `--new`. Do not keep a loop open for
+it: a `WATCHERS` line in `fleet.conf` runs it on a timer (`docs/fleet.md`).
 
 ## Before a long build
 

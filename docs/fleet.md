@@ -24,6 +24,7 @@ five, and the desk skill for the session that manages it (below).
 | `just fleet regate <repo> <branch> [gate]` | gates a kept branch again, on today's main, and accepts it on green |
 | `just fleet wait <job>` | returns when that job's lane has ended |
 | `just fleet-install` | runs the dispatcher and the system monitor every minute and the governor every five, for this user (launchd on macOS, systemd user timers on Linux, Task Scheduler on Windows) |
+| `just fleet watch:<name>` | one run of a watcher of the project's own (below) |
 | `just fleet-uninstall` | removes exactly what `fleet-install` wrote |
 
 ## Where things live
@@ -90,6 +91,34 @@ it again rewrites only what changed and says `unchanged` for the rest.
   lists, and, without that list, only files with the fleet's own names that
   carry the line install writes into each. Running lanes finish on their own;
   queued jobs wait for the next `just fleet dispatch`.
+
+## Your own watchers
+
+A watcher kept inside a chat session costs tokens each time it wakes the agent,
+and it dies with the session. Give it to the system's scheduler instead:
+
+```text
+WATCHERS="
+inbox 1800 just inbox --new
+"
+```
+
+- One line each: a name (a-z, 0-9 and -), the seconds between runs (60 or more)
+  and a command, run in the project's folder. Then `just fleet-install`, again
+  after every change; a line taken out loses its timer.
+- Each line the command prints becomes `<date> <time> <name> WATCH <line>` in
+  `fleet.log`. Print only what somebody must see: a run that prints nothing
+  writes nothing and wakes nobody.
+- To read them: `grep ' WATCH ' brain/logs/fleet/fleet.log | tail`, during a
+  round, or `just fleet-watch` in the background, which the next one ends.
+- `just fleet` shows each watcher's last run and exit code, and `LATE` when it
+  has not run for three intervals. One that starts to fail writes one WATCH line;
+  its error output is in `timer-watch-<name>.log`.
+- No worker queue is needed: with `POOLS=""` the fleet only runs watchers and
+  the load monitor.
+
+Keep a wait inside the session only for something it started itself and needs
+in this same turn, such as its own build.
 
 ## A job
 
@@ -477,7 +506,8 @@ lanes of a repository is the other half of the note and waits on the maintainer.
 `fleet.log` a managing session must see, prints it and exits, so a session that
 runs it in the background is woken by its end. These events wake it:
 
-STOP, READY, LANE DONE, PUSH-WARN, QUOTA-STOP, QUOTA-SPARE, QUOTA-HOLD, DISK-LOW.
+STOP, READY, LANE DONE, PUSH-WARN, QUOTA-STOP, QUOTA-SPARE, QUOTA-HOLD, DISK-LOW,
+and WATCH, a line of a watcher of the project's own.
 
 Every other event is informational and wakes nothing: START, ACCEPTED, DISPATCH, DISK-RESERVE,
 QUOTA-OK, QUOTA-UNREAD, HOT, COOL, DEVICES-OFF, REFILL (a refused staged job too). The watcher
@@ -576,6 +606,7 @@ A shell file the dispatcher reads on every pass; the example in the backbone
 | `REFILL_FOCUS` | the project's ordered focus list, plain text: the only source of new jobs |
 | `REFILL_PROMPT`, `REFILL_PLANNER`, `REFILL_MODEL` | the prompt template (empty: `refill-prompt.md` beside the config), the command that runs the planner (empty: the claude CLI), its model |
 | `REFILL_QUOTA_POOL`, `REFILL_TIMEOUT_MIN` | the pool whose quota the planner spends, and the minutes after which a planner is stopped (20) |
+| `WATCHERS` | the project's own watchers, `<name> <seconds> <command>` a line (above) |
 | `DESK` | `on` lets `just sync-rules` copy the desk skill for Claude Code; `off` (default) leaves it out (above) |
 | `LOG_DIR` | where the logs go, when not `brain/logs/fleet/` |
 | `fleet_prepare` | a function: the command a repository needs in a fresh worktree |

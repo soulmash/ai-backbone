@@ -11,43 +11,43 @@ How to read it:
 - **Changed**: date of the last commit that touched the recipe's lines (`git log -L`).
 - **Last use**: the newest dated line of `docs/routine-log.md` that names it. The backbone keeps no log of recipe calls, and a project's journal is private to that project, so this is the scheduled agent's use only; `-` means not recorded, not never used.
 
-183 recipes (80 public, 103 private `_`), 10180 lines of 11507 in core.just.
+185 recipes (81 public, 104 private `_`), 10330 lines of 11677 in core.just.
 
 ## Recipes
 
 | Recipe | Lines | Tests | CI lane | Changed | Last use |
 |---|---:|---|---|---|---|
-| `delegate` | 1866 | `self-test:project`, `self-test:budget`, `self-test:lint`, `self-test:review`, `fleet-ports-test.sh`, `fleet-test.sh`, `forks-test.sh`, `groups-test.sh` | rest, review | 2026-12-19 | - |
+| `delegate` | 1870 | `self-test:project`, `self-test:budget`, `self-test:lint`, `self-test:review`, `fleet-ports-test.sh`, `fleet-test.sh`, `forks-test.sh`, `groups-test.sh` | rest, review | 2026-12-22 | - |
 | `_session-start-body` | 491 | - | - | 2026-12-19 | - |
-| `doctor` | 433 | `self-test:setup`, `self-test:project`, `self-test:budget`, `self-test:language`, `self-test:doctorwin`, `self-test:b26`, `self-test:b28`, `self-test:b29`, `self-test:advisory`, `clean-machine-test.sh` | advisory, b26, b29, language, rest, setup | 2026-12-19 | - |
+| `doctor` | 450 | `self-test:setup`, `self-test:project`, `self-test:budget`, `self-test:language`, `self-test:doctorwin`, `self-test:b26`, `self-test:b28`, `self-test:b29`, `self-test:advisory`, `clean-machine-test.sh`, `groups-test.sh` | advisory, b26, b29, language, rest, setup | 2026-12-21 | - |
 | `delegate-accept` | 392 | `self-test:budget`, `groups-test.sh` | rest | 2026-12-18 | - |
 | `_sandbox` | 384 | - | - | 2026-12-19 | - |
 | `save` | 346 | `self-test:budget`, `self-test:save`, `self-test:clone`, `self-test:radar`, `self-test:secrets`, `self-test:lint`, `self-test:checks`, `self-test:notes`, `self-test:versions`, `self-test:b26`, `self-test:b27`, `self-test:b28`, `self-test:shell`, `clean-machine-test.sh`, `forks-test.sh`, `groups-test.sh`, `public-profile-test.sh` | b26, rest, secrets, shell, versions | 2026-12-20 | 2026-09-22 |
 | `release` | 292 | `self-test:project`, `self-test:notes`, `self-test:versions` | rest, versions | 2026-12-09 | - |
 | `ci-init` | 198 | `self-test:language`, `self-test:checks`, `self-test:b26`, `self-test:shell` | b26, language, rest, shell | 2026-12-19 | - |
 | `_build-wait` | 178 | `groups-test.sh` | - | 2026-12-10 | - |
-| `_publish-scan` | 176 | `forks-test.sh`, `public-profile-test.sh` | - | 2026-12-19 | - |
+| `_publish-scan` | 178 | `forks-test.sh`, `groups-test.sh`, `public-profile-test.sh` | - | 2026-12-23 | - |
 | `ci-check` | 169 | `self-test:checks`, `self-test:b26` | b26, rest | 2026-12-09 | - |
-| `template-update` | 168 | `self-test:budget`, `self-test:save`, `self-test:clone`, `self-test:stable`, `self-test:ideas`, `self-test:clash` | rest | 2026-12-10 | - |
+| `template-update` | 169 | `self-test:budget`, `self-test:save`, `self-test:clone`, `self-test:stable`, `self-test:ideas`, `self-test:doctorwin`, `self-test:clash` | rest | 2026-12-10 | - |
 | `_sync-skill-copies` | 161 | - | - | 2026-12-11 | - |
 | `ci` | 157 | `self-test:save`, `self-test:checks`, `self-test:shell` | rest, shell | 2026-12-19 | - |
 | `ref-add` | 155 | `self-test:ideas`, `self-test:b28` | rest | 2026-12-09 | - |
 | `backbone-note` | 149 | `self-test:clone`, `self-test:local`, `self-test:notes` | rest | 2026-12-11 | - |
 | `_backbone-level` | 146 | `self-test:clone` | rest | 2026-12-11 | - |
-| `hooks-install` | 140 | `self-test:budget`, `self-test:save`, `self-test:clone`, `self-test:lint`, `self-test:ideas`, `self-test:b26`, `groups-test.sh` | b26, rest | 2026-12-10 | - |
+| `hooks-install` | 145 | `self-test:budget`, `self-test:save`, `self-test:clone`, `self-test:lint`, `self-test:ideas`, `self-test:b26`, `groups-test.sh` | b26, rest | 2026-12-21 | - |
 | `stale` | 138 | `self-test:project`, `self-test:ideas` | rest | 2026-12-09 | - |
-| `_vault-copy` | 123 | `self-test:language`, `self-test:secrets` | language, secrets | 2026-12-10 | - |
-| `project-note` | 111 | `self-test:project`, `self-test:clone`, `self-test:notes`, `self-test:b26` | b26, rest | 2026-12-09 | - |
+| `_vault-copy` | 127 | `self-test:language`, `self-test:secrets` | language, secrets | 2026-12-21 | - |
+| `project-note` | 119 | `self-test:project`, `self-test:clone`, `self-test:notes`, `self-test:b26` | b26, rest | 2026-12-25 | - |
 | `freshness-sweep-install` | 107 | - | - | 2026-12-17 | - |
+| `_notes-send` | 103 | `self-test:clone` | rest | 2026-12-23 | - |
 | `adr` | 103 | `self-test:budget`, `self-test:ideas` | rest | 2026-12-09 | - |
 | `update-map` | 100 | `self-test:budget`, `self-test:shell`, `groups-test.sh` | rest, shell | 2026-12-19 | - |
-| `_walk-lock` | 99 | - | - | 2026-12-09 | - |
+| `_walk-lock` | 99 | - | - | 2026-12-18 | - |
+| `_shell-hooks` | 91 | `self-test:shell`, `forks-test.sh`, `groups-test.sh`, `public-profile-test.sh` | shell | 2026-12-23 | - |
 | `new-project` | 90 | `self-test:project`, `self-test:budget`, `self-test:save`, `self-test:stable`, `self-test:session`, `self-test:keystore`, `self-test:plain`, `self-test:ideas`, `self-test:notes`, `self-test:doctorwin`, `self-test:versions`, `self-test:b26`, `self-test:b27`, `self-test:b28`, `self-test:b29`, `self-test:github`, `self-test:shell`, `self-test:case`, `clean-machine-test.sh`, `fleet-test.sh`, `forks-test.sh`, `groups-test.sh`, `inbox-test.sh`, `public-profile-test.sh` | b26, b29, github, keystore, rest, shell, versions | 2026-12-09 | - |
 | `routine-install` | 90 | `self-test:b26` | b26 | 2026-12-09 | - |
-| `_notes-send` | 86 | `self-test:clone` | rest | 2026-12-09 | - |
-| `publish` | 86 | `self-test:save`, `self-test:clone`, `self-test:local`, `self-test:session`, `self-test:language`, `self-test:versions`, `self-test:b26`, `self-test:github`, `fleet-test.sh`, `forks-test.sh`, `groups-test.sh`, `public-profile-test.sh` | b26, github, language, rest, versions | 2026-12-10 | - |
+| `publish` | 86 | `self-test:save`, `self-test:clone`, `self-test:local`, `self-test:session`, `self-test:language`, `self-test:versions`, `self-test:b26`, `self-test:github`, `fleet-test.sh`, `forks-test.sh`, `groups-test.sh`, `public-profile-test.sh` | b26, github, language, rest, versions | 2026-12-23 | - |
 | `recall` | 86 | `self-test:project` | rest | 2026-12-09 | - |
-| `_shell-hooks` | 81 | `forks-test.sh`, `groups-test.sh`, `public-profile-test.sh` | - | 2026-12-17 | - |
 | `secrets-to-brain` | 81 | `self-test:project`, `self-test:secrets` | rest, secrets | 2026-12-09 | - |
 | `tools-update` | 80 | `self-test:b26` | b26 | 2026-12-20 | 2026-10-16 |
 | `shell-convert` | 79 | - | - | 2026-12-09 | - |
@@ -56,14 +56,15 @@ How to read it:
 | `delegate-status` | 63 | `self-test:budget` | rest | 2026-12-18 | - |
 | `_doctor-msg` | 59 | - | - | 2026-12-10 | - |
 | `delegate-drop` | 59 | `self-test:budget` | rest | 2026-12-09 | - |
+| `_msg` | 56 | `self-test:save` | rest | 2026-12-23 | - |
+| `_group-repo-hook` | 55 | `groups-test.sh` | - | 2026-12-20 | - |
 | `_recipe-clashes` | 54 | - | - | 2026-12-09 | - |
-| `_msg` | 52 | `self-test:save` | rest | 2026-12-09 | - |
 | `stack` | 51 | `self-test:language`, `self-test:lint`, `self-test:flutter`, `self-test:ideas`, `self-test:b28` | language, rest | 2026-12-09 | - |
-| `_group-repo-hook` | 50 | `groups-test.sh` | - | 2026-12-09 | - |
 | `branches-clean` | 49 | - | - | 2026-12-09 | - |
 | `_map-refresh` | 47 | `groups-test.sh` | - | 2026-12-19 | - |
 | `template-check` | 46 | `self-test:budget`, `self-test:stable`, `groups-test.sh` | rest | 2026-12-09 | - |
 | `ref-fetch` | 45 | `self-test:ideas`, `self-test:b28` | rest | 2026-12-09 | - |
+| `_no-project-names` | 44 | - | - | 2026-12-21 | - |
 | `_project-dirs` | 44 | - | - | 2026-12-09 | - |
 | `freshness-sweep-remove` | 43 | - | - | 2026-12-10 | - |
 | `_build-trim` | 42 | - | - | 2026-12-09 | - |
@@ -73,13 +74,14 @@ How to read it:
 | `secrets-back` | 39 | `self-test:project`, `self-test:secrets` | rest, secrets | 2026-12-09 | - |
 | `spec` | 37 | `self-test:budget`, `self-test:session`, `groups-test.sh` | rest | 2026-12-09 | - |
 | `vault-sweep-install` | 37 | - | - | 2026-12-17 | - |
+| `_publish-group` | 34 | - | - | 2026-12-23 | - |
 | `_rust-projects` | 34 | `self-test:b26` | b26 | 2026-12-09 | - |
 | `_shell-back` | 34 | - | - | 2026-12-09 | - |
 | `routine-status` | 34 | `self-test:b26` | b26 | 2026-12-09 | - |
 | `_build-folders` | 30 | - | - | 2026-12-09 | - |
 | `_hook-ci` | 30 | - | - | 2026-12-09 | - |
-| `_publish-shell` | 30 | - | - | 2026-12-09 | - |
-| `sync-rules` | 30 | `self-test:budget`, `self-test:b26`, `self-test:case`, `fleet-test.sh`, `groups-test.sh` | b26, rest | 2026-12-20 | - |
+| `_publish-shell` | 30 | - | - | 2026-12-23 | - |
+| `sync-rules` | 30 | `self-test:budget`, `self-test:b26`, `self-test:case`, `fleet-test.sh`, `groups-test.sh` | b26, rest | 2026-12-09 | - |
 | `_backbone-tag` | 29 | `self-test:clone` | rest | 2026-12-11 | - |
 | `_hook-lint` | 29 | - | - | 2026-12-09 | - |
 | `_review-due` | 29 | - | - | 2026-12-09 | - |
@@ -87,34 +89,33 @@ How to read it:
 | `routine-remove` | 29 | - | - | 2026-12-09 | - |
 | `_build-size` | 28 | - | - | 2026-12-09 | - |
 | `_map-if-stale` | 28 | - | - | 2026-12-09 | - |
+| `_publish-forks` | 28 | - | - | 2026-12-23 | - |
 | `_ci-lines` | 27 | `self-test:checks` | rest | 2026-12-09 | - |
 | `_recall-hook` | 27 | - | - | 2026-12-09 | - |
 | `_save-repo` | 27 | - | - | 2026-12-09 | - |
 | `fork-push` | 27 | `forks-test.sh` | - | 2026-12-19 | - |
 | `uses` | 27 | `self-test:project`, `self-test:budget` | rest | 2026-12-09 | - |
 | `_listeners` | 26 | - | - | 2026-12-09 | - |
-| `_publish-forks` | 26 | - | - | 2026-12-09 | - |
-| `with-secret` | 25 | `self-test:project`, `self-test:keystore` | keystore, rest | 2026-12-10 | - |
+| `with-secret` | 25 | `self-test:project`, `self-test:keystore` | keystore, rest | 2026-12-09 | - |
 | `snapshot` | 24 | `self-test:budget` | rest | 2026-12-09 | 2026-09-21 |
 | `_heavy` | 23 | `groups-test.sh` | - | 2026-12-09 | - |
-| `_browser` | 22 | - | - | 2026-12-09 | - |
+| `_browser` | 22 | - | - | 2026-12-20 | - |
 | `_flaky` | 22 | `self-test:session` | rest | 2026-12-09 | - |
 | `_tool-pins` | 21 | - | - | 2026-12-09 | - |
-| `brain-init` | 21 | `self-test:language`, `clean-machine-test.sh` | language | 2026-12-10 | 2026-09-25 |
+| `brain-init` | 21 | `self-test:language`, `clean-machine-test.sh` | language | 2026-12-09 | 2026-09-25 |
 | `_delegate-allow` | 20 | - | - | 2026-12-09 | - |
 | `audit-lenses` | 20 | `self-test:budget` | rest | 2026-12-09 | - |
 | `_commit-msg-check` | 19 | `self-test:budget` | rest | 2026-12-09 | - |
+| `_sent` | 19 | - | - | 2026-12-23 | - |
 | `publish-on-save` | 19 | `self-test:b26` | b26 | 2026-12-09 | - |
 | `session-end` | 19 | `self-test:language`, `self-test:notes`, `self-test:b26` | b26, language, rest | 2026-12-09 | - |
-| `_delegate-fallback` | 18 | - | - | 2026-12-10 | - |
+| `_delegate-fallback` | 18 | - | - | 2026-12-09 | - |
 | `_py` | 17 | `self-test:suite`, `self-test:budget`, `self-test:radar`, `self-test:lint`, `self-test:checks`, `forks-test.sh`, `groups-test.sh` | rest | 2026-12-11 | - |
 | `_trailer-check` | 17 | `self-test:budget` | rest | 2026-12-09 | - |
 | `_backbone-news` | 16 | `self-test:budget` | rest | 2026-12-09 | - |
 | `_lint-if-any` | 16 | `self-test:lint`, `groups-test.sh` | rest | 2026-12-09 | - |
-| `_no-project-names` | 16 | - | - | 2026-12-09 | - |
 | `_notes-new` | 16 | `self-test:notes` | rest | 2026-12-09 | - |
 | `_root-strays` | 16 | `self-test:budget` | rest | 2026-12-09 | - |
-| `_publish-group` | 15 | - | - | 2026-12-09 | - |
 | `_rules-check` | 15 | `self-test:budget`, `self-test:case`, `fleet-test.sh` | rest | 2026-12-09 | - |
 | `archive` | 15 | `self-test:budget` | rest | 2026-12-09 | - |
 | `_vault-stale-here` | 14 | - | - | 2026-12-09 | - |
@@ -130,14 +131,14 @@ How to read it:
 | `_map-after` | 11 | - | - | 2026-12-09 | - |
 | `_vault-dest` | 11 | `self-test:b26` | b26 | 2026-12-09 | - |
 | `undo` | 11 | `self-test:save` | rest | 2026-12-09 | - |
-| `_backbone` | 10 | - | - | 2026-12-09 | - |
-| `_stable` | 10 | - | - | 2026-12-09 | - |
-| `_vault-hooks` | 10 | - | - | 2026-12-10 | - |
+| `_backbone` | 10 | `self-test:clone` | rest | 2026-12-09 | - |
+| `_stable` | 10 | - | - | 2026-12-25 | - |
+| `_vault-hooks` | 10 | - | - | 2026-12-09 | - |
 | `_vault-seconds` | 10 | - | - | 2026-12-09 | - |
-| `fork-draft` | 10 | `forks-test.sh` | - | 2026-12-09 | - |
+| `fork-draft` | 10 | `self-test:clone`, `forks-test.sh` | rest | 2026-12-09 | - |
 | `_build-shared` | 9 | - | - | 2026-12-09 | - |
 | `_skill-sum` | 9 | - | - | 2026-12-11 | - |
-| `fleet` | 9 | `self-test:project`, `fleet-disk-test.sh`, `fleet-test.sh`, `panel-test.sh` | rest | 2026-12-19 | 2026-12-10 |
+| `fleet` | 9 | `self-test:project`, `fleet-disk-test.sh`, `fleet-test.sh`, `panel-test.sh` | rest | 2026-12-09 | 2026-12-10 |
 | `_agent-cap` | 8 | `self-test:budget` | rest | 2026-12-09 | - |
 | `_bsdtar` | 8 | `self-test:budget` | rest | 2026-12-09 | - |
 | `_secret-files` | 8 | `self-test:secrets` | secrets | 2026-12-09 | - |
@@ -156,11 +157,12 @@ How to read it:
 | `routine-now` | 7 | - | - | 2026-12-09 | - |
 | `_freshness-file` | 6 | - | - | 2026-12-09 | - |
 | `_manifest-unmoved` | 6 | - | - | 2026-12-09 | - |
-| `_stable-tree` | 6 | - | - | 2026-12-09 | - |
+| `_stable-tree` | 6 | `self-test:clone` | rest | 2026-12-09 | - |
 | `_gate-waits` | 5 | `self-test:gate` | gate | 2026-12-09 | - |
 | `_vault-warn-others` | 5 | - | - | 2026-12-09 | - |
-| `fleet-install` | 5 | `self-test:project` | rest | 2026-12-19 | - |
+| `fleet-install` | 5 | `self-test:project` | rest | 2026-12-09 | - |
 | `fleet-watch` | 5 | `self-test:project`, `fleet-test.sh` | rest | 2026-12-09 | 2026-12-17 |
+| `fresh-read` | 5 | `self-test:project` | rest | 2026-12-09 | - |
 | `freshness-sweep` | 5 | `self-test:project` | rest | 2026-12-09 | - |
 | `review-week` | 5 | `self-test:project`, `self-test:review` | rest, review | 2026-12-09 | - |
 | `_backbone-refresh` | 4 | `self-test:clone`, `self-test:local` | rest | 2026-12-09 | - |
@@ -168,7 +170,7 @@ How to read it:
 | `_desk` | 4 | - | - | 2026-12-09 | - |
 | `_newer` | 4 | `self-test:stable` | rest | 2026-12-09 | - |
 | `docs-audit` | 4 | `groups-test.sh` | - | 2026-12-09 | - |
-| `fleet-uninstall` | 4 | `self-test:project` | rest | 2026-12-10 | - |
+| `fleet-uninstall` | 4 | `self-test:project` | rest | 2026-12-09 | - |
 | `fork` | 4 | `forks-test.sh` | - | 2026-12-09 | - |
 | `fork-approve` | 4 | `forks-test.sh` | - | 2026-12-09 | - |
 | `fork-post` | 4 | `forks-test.sh` | - | 2026-12-19 | - |
@@ -198,7 +200,7 @@ How to read it:
 | `_versions` | 2 | - | - | 2026-12-09 | - |
 | `browser` | 2 | `self-test:project` | rest | 2026-12-09 | - |
 | `browser-close` | 2 | `self-test:project` | rest | 2026-12-09 | - |
-| `inbox` | 2 | `self-test:project`, `inbox-test.sh` | rest | 2026-12-09 | - |
+| `inbox` | 2 | `self-test:project`, `groups-test.sh`, `inbox-test.sh` | rest | 2026-12-09 | - |
 | `trim-build` | 2 | `self-test:project` | rest | 2026-12-09 | - |
 
 ## Skills
@@ -207,13 +209,13 @@ Lines and bytes count every file under the skill's folder (`SKILL.md` and `refer
 
 | Skill | Files | Lines | Bytes | Tests | CI lane | Changed | Last use |
 |---|---:|---:|---:|---|---|---|---|
-| `delegate` | 1 | 410 | 27101 | `self-test:budget`, `self-test:sccache` | delegate, rest | 2026-12-19 | 2026-11-11 |
+| `delegate` | 1 | 418 | 27682 | `self-test:budget`, `self-test:sccache`, `groups-test.sh` | delegate, rest | 2026-12-22 | 2026-11-11 |
 | `design` | 1 | 384 | 20099 | `self-test:project`, `self-test:budget` | rest | 2026-12-10 | 2026-10-30 |
 | `session` | 1 | 306 | 19270 | `self-test:project`, `self-test:budget`, `self-test:clone`, `self-test:b27`, `inbox-test.sh` | rest | 2026-12-09 | 2026-11-11 |
 | `marketing` | 5 | 314 | 13641 | `self-test:project` | rest | 2026-12-09 | - |
 | `audit` | 1 | 240 | 13341 | `self-test:budget` | rest | 2026-12-10 | 2026-10-30 |
 | `backbone-dev` | 1 | 173 | 10939 | `self-test:project`, `self-test:clone` | rest | 2026-12-09 | 2026-11-01 |
-| `spec` | 1 | 118 | 7350 | `self-test:project`, `self-test:budget` | rest | 2026-12-09 | 2026-11-01 |
+| `spec` | 1 | 124 | 7759 | `self-test:project`, `self-test:budget` | rest | 2026-12-09 | 2026-11-01 |
 | `team` | 1 | 111 | 6000 | `self-test:project`, `self-test:budget` | rest | 2026-12-09 | 2026-10-31 |
 | `desk` | 1 | 106 | 5687 | `fleet-test.sh` | - | 2026-12-09 | - |
 | `research` | 1 | 73 | 3304 | - | - | 2026-12-09 | - |
@@ -221,4 +223,4 @@ Lines and bytes count every file under the skill's folder (`SKILL.md` and `refer
 | `data` | 1 | 67 | 2869 | `self-test:case` | rest | 2026-12-09 | - |
 | `backbone-update` | 1 | 47 | 2716 | - | - | 2026-12-09 | - |
 
-13 skills, 135246 bytes.
+13 skills, 136236 bytes.

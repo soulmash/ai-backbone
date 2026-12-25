@@ -12,7 +12,13 @@ Do the work yourself, as before.
 With `WORKER` set to `grok`, `claude`, `opencode`, `kimi` or `agy`, this session is the manager.
 
 1. Write no product code. One task at a time.
-2. `just delegate "<task>"`. The worker runs on `delegate/<date>-<slug>`, in
+2. For any task larger than a small fix, write the task text to a file and run
+   `just fresh-read <file>` before delegating. Fix every point it marks `[blocks]`
+   until it says `ready`, or note in the task why one stays. Skipping it is
+   the author's call for a small fix (a few lines in one file with one clear
+   check); if no fresh-agent tool is installed, stop and say so rather than
+   checking it from this conversation.
+3. `just delegate "<task>"`. The worker runs on `delegate/<date>-<slug>`, in
    this folder, and commits with `just save`. A line `Title: ...` in the task
    is the slug. The same slug on the same day becomes `…-2`, then `…-3`. The recipe prints the worker's
    report (at most 15 lines), the commits, whether the tree is clean, and the
@@ -85,7 +91,7 @@ With `WORKER` set to `grok`, `claude`, `opencode`, `kimi` or `agy`, this session
    `taskpolicy -b`) may not be caused by its change: run it once on the default
    branch under the same conditions and compare. Changing priority alone can
    hide a real regression.
-3. Read that. Then `just delegate-accept`, another `just delegate` with the
+4. Read that. Then `just delegate-accept`, another `just delegate` with the
    fix and `DELEGATE_BASE` set to the delegate branch, or `just delegate-drop`.
    The fix runs on the same branch. A new branch would drop the first round's
    commits. With `DELEGATE_BASE` unset, a job on a `delegate/*` branch that is
@@ -97,10 +103,10 @@ With `WORKER` set to `grok`, `claude`, `opencode`, `kimi` or `agy`, this session
    branch itself. When a hand merge cannot be avoided, re-sign the commits
    before main moves: `git rebase -S -f main` on the delegate branch, then
    `git merge --ff-only <branch>` on main.
-4. `just publish` and a release stay here. They are not the worker's.
-5. Two failed tries at one job: stop and tell the maintainer. Do not do the
+5. `just publish` and a release stay here. They are not the worker's.
+6. Two failed tries at one job: stop and tell the maintainer. Do not do the
    job yourself instead. For opencode, that is past the last model of the ladder.
-6. A spec still goes to the maintainer for a yes. A draft of one may be delegated.
+7. A spec still goes to the maintainer for a yes. A draft of one may be delegated.
 
 `.claude/settings.json` is the project's own file after it is created. When
 `WORKER` is `grok`, `claude`, `opencode` or `kimi`, a new project and

@@ -33,11 +33,18 @@ Anything bigger than a small fix gets a spec first. One file, one page, English.
    the answer you would give and one plain sentence on why it matters to them,
    so that "yes" is an answer. A bare question hands a product owner the
    engineer's homework.
-4. When **Questions** is empty, ask for approval. Do not write code before the
-   maintainer says it is approved.
-5. On approval set `status: approved`, then work through the tasks, ticking
+4. When **Questions** is empty, run `just fresh-read <spec-file>` so a fresh,
+   read-only reader checks it without this conversation. Fix every
+   point it marks `[blocks]` until it says `ready`, or note in the spec why one
+   stays as it is; `[minor]` points are the author's call.
+   Skipping it is the author's call for a small, single-file change whose
+   acceptance fits in one or two lines; if no fresh-agent tool is installed,
+   stop and say so rather than checking it yourself.
+5. Ask for approval. Do not write code before the maintainer says it is
+   approved.
+6. On approval set `status: approved`, then work through the tasks, ticking
    them off in the file as you go.
-6. Before `done`, walk the **Acceptance** list line by line against what was
+7. Before `done`, walk the **Acceptance** list line by line against what was
    built and show the maintainer a short table: holds / not yet. Anything not
    yet met becomes a new **Task**. Tick each line (`- [x]`) as it is checked,
    so the file itself says the list was walked; `just session-start` names a
@@ -45,7 +52,7 @@ Anything bigger than a small fix gets a spec first. One file, one page, English.
    `- [~]` and says why on the line. Never call it done on memory.
    `just session-start` names a done spec's `[~]` acceptance lines as waiting
    for the owner.
-7. When every line holds, set `status: done` and save. Then `just release`:
+8. When every line holds, set `status: done` and save. Then `just release`:
    a spec done is the moment the project gets its next version, the CalVer
    `YY.M.PATCH` of the day (spec 039). A fix on its own between specs is
    `just release` too; `patch`, `minor` and `major` are accepted and all mean

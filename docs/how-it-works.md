@@ -130,7 +130,9 @@ flowchart TD
 
 Every change to the backbone goes the same way, whoever starts it. A note from
 a project, or an idea the radar brought in, becomes a one-page spec in
-`docs/specs/` when it is bigger than a small fix. The agent builds it, and
+`docs/specs/` when it is bigger than a small fix. Before approval or delegation,
+`just fresh-read <file>` can have a fresh, read-only agent read the spec or task
+text without the conversation and flag anything it had to guess. The agent builds it, and
 `just self-test` tries it out on throwaway projects. Red means it is not saved,
 and the agent goes back to building. Green is pushed to the branch `cloud`,
 where GitHub runs the same suite on clean Linux and Mac machines. When both

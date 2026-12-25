@@ -241,6 +241,7 @@ just session-start   # what happened last time, what this is built on, is anythi
 just inbox           # every GitHub thread waiting on us, in every repository (below)
 just inbox --new     # only what changed since the last --new; prints nothing when nothing did
 just spec my-idea    # write the idea down before any code
+just fresh-read <file> # have a fresh, read-only agent read a spec or task text and flag what it had to guess (exit 0 ready, 1 not ready, 2 failed)
 just session-end     # write the journal, clean merged delegate/lane branches, then save
 just branches-clean  # list merged delegate/lane branches; delete those not checked out or used by a live job
 just adr my-choice   # write down a design decision in docs/adr/, and what it was measured on
@@ -303,7 +304,7 @@ The workers in use are `claude`, `opencode` and `agy` (Antigravity CLI). `kimi`
 still works and is on its way out. `grok` is retired: the recipe still accepts
 it, and nothing new is built for it.
 
-`WORKER`, `WORKER_BIN`, `WORKER_MODEL` and `DELEGATE_SANDBOX` come from the
+`WORKER`, `WORKER_BIN`, `WORKER_MODEL`, `DELEGATE_SANDBOX` and `FRESH_READER` come from the
 shell's environment, or from `.env.backbone` at the project root, which
 `.ai-backbone/core.just` reads for every recipe. Only the project's own file
 counts, never one in a parent folder, and never a `.env`. The file is plain

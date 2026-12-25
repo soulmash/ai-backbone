@@ -31,6 +31,7 @@ export WORKER := env("WORKER", replace_regex(_settings, '(?s)\A(?:.*\nWORKER=([^
 export WORKER_BIN := env("WORKER_BIN", replace_regex(_settings, '(?s)\A(?:.*\nWORKER_BIN=([^\n]*)\n.*|.*)\z', '${1}'))
 export WORKER_MODEL := env("WORKER_MODEL", replace_regex(_settings, '(?s)\A(?:.*\nWORKER_MODEL=([^\n]*)\n.*|.*)\z', '${1}'))
 export DELEGATE_SANDBOX := env("DELEGATE_SANDBOX", replace_regex(_settings, '(?s)\A(?:.*\nDELEGATE_SANDBOX=([^\n]*)\n.*|.*)\z', '${1}'))
+export FRESH_READER := env("FRESH_READER", replace_regex(_settings, '(?s)\A(?:.*\nFRESH_READER=([^\n]*)\n.*|.*)\z', '${1}'))
 
 # ──────────────────────────── you ────────────────────────────
 
@@ -5279,6 +5280,16 @@ review-week *args:
     set -uo pipefail
     py=$(just --justfile "{{justfile()}}" _py)
     exec "$py" "{{source_directory()}}/review.py" --justfile "{{justfile()}}" "$@"
+
+# Have a fresh, read-only agent read a spec or task text and flag what it had to guess (issue #47) · just fresh-read docs/specs/001-foo.md
+[group('session')]
+[no-exit-message]
+[positional-arguments]
+fresh-read file="":
+    #!/usr/bin/env bash
+    set -uo pipefail
+    py=$(just --justfile "{{justfile()}}" _py)
+    exec "$py" "{{source_directory()}}/review.py" fresh-read --justfile "{{justfile()}}" -- "${1:-}"
 
 # Spec 042, question 1: the desk is reminded once a week, at session start. A
 # project whose review.toml says cadence weekly (the default) hears one line

@@ -1081,7 +1081,11 @@ check "and a watcher whose timer stopped is shown LATE" "says 'news .*, LATE' fl
 for fl_wb in "Bad 60 true" "fast 5 true" "empty 60" "twice 60 true
 twice 90 true"; do
   fl_wconf "$fl_wb"
-  check "fleet-install refuses the watcher line '$(printf '%s' "$fl_wb" | tail -n 1)' and writes no timer" "! flw install > '$fl_wt/install.out' 2>&1 && grep -q '^WATCHERS: ' '$fl_wt/install.out' && [ ! -e '$fl_wt/state/timers.installed' ]"
+  rm -f "$fl_wt/state/timers.installed"
+  flw install > "$fl_wt/install.out" 2>&1; fl_wrc=$?
+  fl_wb=$(printf '%s' "$fl_wb" | tail -n 1)
+  check "fleet-install refuses the watcher line '$fl_wb' and says why" "[ $fl_wrc != 0 ] && grep '^WATCHERS: ' '$fl_wt/install.out' || { cat '$fl_wt/install.out'; false; }"
+  check "and writes no timer for '$fl_wb'" "[ ! -e '$fl_wt/state/timers.installed' ]"
 done
 
 # A timer runs the installed copy; after a backbone update its pass installs the project's.

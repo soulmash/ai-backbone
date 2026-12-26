@@ -2017,7 +2017,8 @@ watchers() {  # the checked lines; 1 and the reason on a bad one
   local name sec cmd seen=" "
   while read -r name sec cmd; do
     case "$name" in ''|'#'*) continue ;; esac
-    case "$name" in *[!a-z0-9-]*) echo "WATCHERS: '$name' is not a name of a-z, 0-9 and -" >&2; return 1 ;; esac
+    # Spelled out: to macOS's bash 3.2 the range a-z holds capitals too, outside the C locale.
+    case "$name" in *[!abcdefghijklmnopqrstuvwxyz0123456789-]*) echo "WATCHERS: '$name' is not a name of a-z, 0-9 and -" >&2; return 1 ;; esac
     case "$seen" in *" $name "*) echo "WATCHERS: '$name' is there twice" >&2; return 1 ;; esac
     { isint "$sec" && [ "$sec" -ge 60 ] && [ -n "$cmd" ]; } || { echo "WATCHERS: '$name' needs its seconds, 60 or more, and a command" >&2; return 1; }
     seen="$seen$name "

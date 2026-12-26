@@ -210,6 +210,11 @@ check() {
     if [ -s "$tmp/check.out" ] || [ -s "$tmp/says.out" ]; then cat "$tmp/check.out" "$tmp/says.out"; else printf '%s\n' "${out:-}"; fi | tail -12 | sed 's/^/        /'
   fi
 }
+# A mkdir that also succeeds on a folder already there, what the uutils mkdir of
+# Ubuntu 26.04 does when two processes race (issue #131). First on PATH, it shows
+# whether a lock rests on mkdir alone.
+mkbad="$tmp/mkdir-says-yes"; mkdir -p "$mkbad"
+printf '#!/bin/sh\n"%s" "$@" 2>/dev/null && exit 0\nfor d; do :; done\n[ -d "$d" ]\n' "$(command -v mkdir)" > "$mkbad/mkdir"; chmod +x "$mkbad/mkdir"
 # What a command said — stdout and stderr together, matched as an extended
 # regular expression:  says 'No GitHub address yet' just ci
 #
@@ -3888,6 +3893,7 @@ routine_pid=$!
 # Wait until the first run holds the lock.
 i=0; until [ -s "$lock/pid" ] || [ $i -ge 50 ]; do sleep 0.2; i=$((i+1)); done
 check "a second run while one is going does nothing"  "says 'already going' env AI_AGENT_CMD='true {prompt}' sh .ai-backbone/routine.sh"
+check "and where mkdir says yes to both"              "says 'already going' env PATH='$mkbad':\"\$PATH\" AI_AGENT_CMD='true {prompt}' sh .ai-backbone/routine.sh"
 suite_wait "$routine_pid" 30
 check "the lock is gone once the first run ends"      "[ ! -e '$lock' ]"
 git checkout -q -- .pre-commit-config.yaml

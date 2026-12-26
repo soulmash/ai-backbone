@@ -601,6 +601,7 @@ mkdir -p "$frh/locks/refill"; echo "$fl_rlock" > "$frh/locks/refill/pid"
 flr dispatch > /dev/null 2>&1; sleep 1
 check "one planner at a time: while one runs, a pass starts none and a refill by hand says so" \
   "fl_runs 1 && says 'another planner runs; one at a time' flr refill alpha && fl_runs 1"
+check "and where mkdir says yes to both (issue #131)" "( PATH=\"$mkbad:\$PATH\"; says 'another planner runs; one at a time' flr refill alpha )"
 suite_stop "$fl_rlock"; rm -rf "$frh/locks/refill"
 printf 'state=STOP\ncap=0\nat=%s\n' "$(date +%s)" > "$frh/quota/alpha.state"
 flr dispatch > /dev/null 2>&1; sleep 1

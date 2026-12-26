@@ -2528,7 +2528,8 @@ delegate task="" fork-task="": (_requires-wsl "delegate")
     }
     take_build_gate() {
       local tries=0 gate_pid
-      while ! mkdir "$cap_gate" 2>/dev/null; do
+      # The PID file decides: uutils mkdir can tell two processes they made it (#131).
+      until mkdir "$cap_gate" 2>/dev/null && (set -C; echo $$ > "$cap_gate/pid") 2>/dev/null; do
         gate_pid=$(cat "$cap_gate/pid" 2>/dev/null || true)
         if [ -n "$gate_pid" ] && ! kill -0 "$gate_pid" 2>/dev/null; then
           rm -rf "$cap_gate"
@@ -2539,7 +2540,6 @@ delegate task="" fork-task="": (_requires-wsl "delegate")
         if [ "$tries" -ge 200 ]; then return 1; fi
         sleep 0.05
       done
-      echo $$ > "$cap_gate/pid"
       cap_held=1
     }
     trap release_build_gate EXIT
@@ -4557,7 +4557,8 @@ _walk-lock *cmd:
     listeners() { just --justfile "{{justfile()}}" --working-directory "$(pwd -W 2>/dev/null || pwd)" _listeners "$@"; }
     me=$$
     said=""
-    while ! mkdir "$lock" 2>/dev/null; do
+    # The PID file decides: uutils mkdir can tell two processes they made it (#131).
+    until mkdir "$lock" 2>/dev/null && (set -C; echo "$me" > "$lock/pid") 2>/dev/null; do
       holder=$(cat "$lock/pid" 2>/dev/null || true)
       if [ -z "$holder" ]; then
         # mkdir and the PID are two steps; a lock left between them for a
@@ -4585,7 +4586,6 @@ _walk-lock *cmd:
       fi
       sleep 1
     done
-    echo "$me" > "$lock/pid"
     printf '%s: %s\n' "$repo" "$*" > "$lock/what"
     have_lsof=1
     command -v lsof >/dev/null 2>&1 || { have_lsof=0; echo "walk lock: lsof is missing, so the servers this walk starts are not closed"; }
@@ -7461,9 +7461,11 @@ _map-refresh repo mode="":
       printf '/graphify-out/\n' >> "$excl"
     fi
     lock="$out/.refresh.lock"
-    if ! mkdir "$lock" 2>/dev/null; then
+    # The PID file decides: uutils mkdir can tell two processes they made it (#131).
+    take() { mkdir "$lock" 2>/dev/null && (set -C; echo $$ > "$lock/pid") 2>/dev/null; }
+    if ! take; then
       if [ -n "$(find "$lock" -maxdepth 0 -mmin +15 2>/dev/null)" ]; then
-        rmdir "$lock" 2>/dev/null; mkdir "$lock" 2>/dev/null || exit 0
+        rm -rf "$lock"; take || exit 0
       else
         : > "$out/.refresh.again"
         [ "${2:-}" = wait ] || exit 0
@@ -7471,7 +7473,7 @@ _map-refresh repo mode="":
         exit 0
       fi
     fi
-    trap 'rmdir "$lock" 2>/dev/null' EXIT
+    trap 'rm -rf "$lock"' EXIT
     export PYTHONHASHSEED=0
     while :; do
       rm -f "$out/.refresh.again"
@@ -9260,12 +9262,13 @@ backbone-note text:
     if [ -n "$isrepo" ]; then
       gd=$(git -C "$src" rev-parse --git-dir 2>/dev/null); case "$gd" in /*|[A-Za-z]:*) ;; *) gd="$src/$gd" ;; esac
       lock="$gd/backbone-level.lock"; n=0
-      until mkdir "$lock" 2>/dev/null; do
-        find "$lock" -maxdepth 0 -mmin +10 -exec rmdir {} \; 2>/dev/null || true
+      # The PID file decides: uutils mkdir can tell two processes they made it (#131).
+      until mkdir "$lock" 2>/dev/null && (set -C; echo $$ > "$lock/pid") 2>/dev/null; do
+        find "$lock" -maxdepth 0 -mmin +10 -exec rm -rf {} \; 2>/dev/null || true
         n=$((n+1)); if [ "$n" -ge 60 ]; then echo "Nothing written: another session has been working in the backbone ($src) for a minute. Say it again in a moment."; exit 1; fi
         sleep 1
       done
-      trap 'rmdir "$lock" 2>/dev/null || true' EXIT
+      trap 'rm -rf "$lock"' EXIT
       export AI_BACKBONE_LOCK_HELD=1
     fi
     # Where it goes (spec 023). A backbone with no GitHub behind it (a stand-in,
@@ -10356,18 +10359,19 @@ _vault-copy mode="":
     case "$lock" in *ai-backbone.vault-lock) ;; *) lock="" ;; esac
     if [ -n "$lock" ]; then
       took=0
-      if mkdir "$lock" 2>/dev/null; then took=1
+      # The PID file decides: uutils mkdir can tell two processes they made it (#131).
+      take() { mkdir "$lock" 2>/dev/null && (set -C; echo $$ > "$lock/pid") 2>/dev/null; }
+      if take; then took=1
       else
         old=$(cat "$lock/pid" 2>/dev/null || true)
         live=0
         case "$old" in ""|*[!0-9]*) ;; *) if kill -0 "$old" 2>/dev/null; then live=1; fi ;; esac
-        if [ "$live" -eq 0 ]; then rm -rf "$lock"; mkdir "$lock" 2>/dev/null && took=1; fi
+        if [ "$live" -eq 0 ]; then rm -rf "$lock"; take && took=1; fi
       fi
       if [ "$took" -ne 1 ]; then
         if [ "$mode" = hourly ]; then exit 0; fi
         echo "brain/ was not copied: another copy is still running."; exit 0
       fi
-      echo $$ > "$lock/pid"
       trap 'rm -rf "$lock"' EXIT
     fi
     [ -n "$stamp" ] && touch "$stamp" 2>/dev/null || true
@@ -10597,9 +10601,10 @@ _backbone-level src who="Backbone":
     # older than ten minutes belongs to a run that died.
     lock="$gd/backbone-level.lock"
     if [ -z "${AI_BACKBONE_LOCK_HELD:-}" ]; then
-      find "$lock" -maxdepth 0 -mmin +10 -exec rmdir {} \; 2>/dev/null || true
-      mkdir "$lock" 2>/dev/null || exit 0
-      trap 'rmdir "$lock" 2>/dev/null' EXIT
+      find "$lock" -maxdepth 0 -mmin +10 -exec rm -rf {} \; 2>/dev/null || true
+      # The PID file decides: uutils mkdir can tell two processes they made it (#131).
+      { mkdir "$lock" 2>/dev/null && (set -C; echo $$ > "$lock/pid") 2>/dev/null; } || exit 0
+      trap 'rm -rf "$lock"' EXIT
     fi
     # Notes kept here because GitHub could not be reached go out first (spec
     # 023): they are made in a side worktree and owe nothing to this checkout.

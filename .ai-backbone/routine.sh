@@ -93,8 +93,9 @@ if [ -z "$template" ]; then
   exit 1
 fi
 
-# One run at a time. `mkdir` is the atomic test-and-set every shell has, and a
-# lock inside .git is never committed and never in the way.
+# One run at a time. The run that writes its number into the lock holds it; mkdir
+# alone does not decide, as uutils mkdir can tell two runs they made it (#131).
+# A lock inside .git is never committed and never in the way.
 #
 # The lock names the run that holds it. A run that dies outright (the power
 # goes, the battery runs flat, kill -9) never gets to remove it, and a lock
@@ -111,7 +112,8 @@ holder_alive() {
     kill -0 "$pid" 2>/dev/null
   fi
 }
-if ! mkdir "$lock" 2>/dev/null; then
+take() { mkdir "$lock" 2>/dev/null && (set -C; echo $$ > "$lock/pid") 2>/dev/null; }
+if ! take; then
   # A run that has just made the lock may not have written its number yet.
   [ -s "$lock/pid" ] || sleep 1
   if holder_alive; then
@@ -121,12 +123,11 @@ if ! mkdir "$lock" 2>/dev/null; then
   echo "== $(date '+%Y-%m-%d %H:%M') the last run stopped without clearing its lock; clearing it"
   rm -f "$lock/pid"
   rmdir "$lock" 2>/dev/null
-  if ! mkdir "$lock" 2>/dev/null; then
+  if ! take; then
     echo "== $(date '+%Y-%m-%d %H:%M') another run started at the same moment; doing nothing"
     exit 0
   fi
 fi
-echo "$$" > "$lock/pid"
 trap 'rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null' EXIT INT TERM
 
 prompt=$(cat "$brief")

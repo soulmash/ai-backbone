@@ -169,13 +169,13 @@ room() {
 # ── locks: a folder with the holder's PID; a dead holder's lock is taken over ──
 lock_take() {  # name [try]: try returns 1 at once when it is held
   local d="$FLEET_HOME/locks/$1" p
-  while ! mkdir "$d" 2>/dev/null; do
+  # The PID file decides: uutils mkdir can tell two processes they made it (#131).
+  until mkdir "$d" 2>/dev/null && (set -C; echo $$ > "$d/pid") 2>/dev/null; do
     p=$(cat "$d/pid" 2>/dev/null)
     if [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null; then rm -rf "$d"; continue; fi
     [ "${2:-}" = try ] && return 1
     sleep "$LOCK_POLL_SEC"
   done
-  echo $$ > "$d/pid"
 }
 lock_drop() { local d="$FLEET_HOME/locks/$1"; [ "$(cat "$d/pid" 2>/dev/null)" = $$ ] && rm -rf "$d"; return 0; }
 repo_key() { printf '%s' "$1" | tr '/ ' '__'; }

@@ -215,37 +215,107 @@ async function navigate(url) {
   });
 }
 
+function mainText() {
+  const main = document.querySelector("main") || document.body;
+  return (main?.innerText || "").trim().slice(0, 20000);
+}
+
+function children(page) {
+  return page.frames().filter(frame => frame !== page.mainFrame());
+}
+
+async function inspectFrame(frame, index, action, timeout) {
+  let name = frame.name();
+  let url = frame.url();
+  const label = () => `frame ${index + 1}${name ? ` [${name}]` : ""} ${url}`;
+  async function read() {
+    // Chromium serves a readable error document even when embedding was denied.
+    const blocked = url.startsWith("chrome-error:");
+    if (!name || blocked) {
+      const element = await frame.frameElement();
+      name ||= await element.getAttribute("title");
+      if (blocked) url = await element.evaluate(node => node.src);
+    }
+    if (blocked) throw new Error("blocked or failed to load");
+    return action(frame);
+  }
+  try {
+    const value = await (timeout ? bounded(read(), timeout) : read());
+    return { label: label(), value };
+  } catch (error) {
+    return { label: label(), error: error.message };
+  }
+}
+
 async function look() {
   await withPage(async (page) => {
-    const text = await page.evaluate(() => {
-      const main = document.querySelector("main") || document.body;
-      return (main?.innerText || "").trim().slice(0, 20000);
-    });
+    const text = await page.evaluate(mainText);
     console.log(`${page.url()}\n${await page.title()}\n${text}`);
+    const blocks = await Promise.all(children(page).map((frame, index) =>
+      inspectFrame(frame, index, child => child.evaluate(mainText), 5000)
+    ));
+    for (const { label, value, error } of blocks) {
+      console.log(`--- ${label} ---\n${error ? `[unreadable: ${error}]` : value}`);
+    }
   });
+}
+
+async function target(frame, text) {
+  for (const role of ["button", "link", "menuitem", "tab", "option"]) {
+    const locator = frame.getByRole(role, { name: text, exact: true }).first();
+    if (await locator.count()) return locator;
+  }
+  const visible = frame.getByText(text, { exact: true }).first();
+  if (await visible.count()) return visible;
 }
 
 async function click(text) {
   if (!text) throw new Error("Usage: browser.mjs click <text>");
   await withPage(async (page) => {
-    for (const role of ["button", "link", "menuitem", "tab", "option"]) {
-      const locator = page.getByRole(role, { name: text, exact: true }).first();
-      if (await locator.count()) {
-        await locator.click({ timeout: 10000 });
-        console.log(`Clicked: ${text}`);
-        return;
-      }
+    const top = await target(page, text);
+    if (top) {
+      await top.click({ timeout: 10000 });
+      console.log(`Clicked: ${text}`);
+      return;
     }
-    const visible = page.getByText(text, { exact: true }).first();
-    if (!(await visible.count())) throw new Error(`No role or visible text matched: ${text}`);
-    await visible.click({ timeout: 10000 });
-    console.log(`Clicked: ${text}`);
+    const results = await Promise.all(children(page).map((frame, index) =>
+      inspectFrame(frame, index, child => target(child, text))
+    ));
+    const matches = results.filter(result => result.value);
+    if (matches.length > 1) {
+      throw new Error(`Refusing to click "${text}": matched in multiple frames: ${matches.map(m => m.label).join(", ")}`);
+    }
+    if (!matches.length) {
+      const failed = results.filter(r => r.error).map(r => r.label);
+      const detail = failed.length ? `; unreadable frames: ${failed.join(", ")}` : "";
+      throw new Error(`No role or visible text matched: ${text}${detail}`);
+    }
+    const [match] = matches;
+    await match.value.click({ timeout: 10000 });
+    console.log(`Clicked: ${text} in ${match.label}`);
   });
 }
 
 async function refusePassword(page) {
-  const password = await page.evaluate(() => document.activeElement?.matches('input[type="password"]'));
-  if (password) throw new Error("Refusing to read or type into a password field; the person types it.");
+  let frame = page.mainFrame();
+  while (frame && !frame.url().startsWith("chrome-error:")) {
+    const active = await frame.evaluateHandle(() => {
+      // iframe.focus() can leave the parent pointing at a sibling that lost focus.
+      if (!document.hasFocus()) return null;
+      let node = document.activeElement;
+      while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement;
+      // A closed shadow tree exposes only its host. Require an identifiable field.
+      if (node?.matches("body, iframe, frame, input, textarea") || node?.isContentEditable) return node;
+      return null;
+    });
+    if (!active.asElement()) break;
+    if (await active.evaluate(node => node.matches('input[type="password"]'))) {
+      throw new Error("Refusing to read or type into a password field; the person types it.");
+    }
+    if (!await active.evaluate(node => node.matches("iframe, frame"))) return active;
+    frame = await active.asElement().contentFrame();
+  }
+  throw new Error("Refusing to type: the focused frame or field could not be inspected.");
 }
 
 async function type(text) {
@@ -263,12 +333,11 @@ async function editor(file) {
   // Spec 045: minified JSON avoids an editor's auto-indent and bracket pairing.
   if (path.extname(file).toLowerCase() === ".json") text = JSON.stringify(JSON.parse(text));
   await withPage(async (page) => {
-    await refusePassword(page);
+    const focused = await refusePassword(page);
     await page.keyboard.press(process.platform === "darwin" ? "Meta+A" : "Control+A");
     await page.keyboard.press("Backspace");
     await page.keyboard.type(text);
-    const shown = await page.evaluate(() => {
-      const active = document.activeElement;
+    const shown = await focused.evaluate(active => {
       const host = active?.closest(".ace_editor, .monaco-editor");
       const layer = host?.querySelector(".ace_text-layer, .view-lines");
       if (layer) return layer.innerText;
@@ -282,12 +351,11 @@ async function editor(file) {
 async function term(command) {
   if (!command) throw new Error("Usage: browser.mjs term <command>");
   await withPage(async (page) => {
-    await refusePassword(page);
+    const focused = await refusePassword(page);
     await page.keyboard.type(command);
     await page.keyboard.press("Enter");
     await delay(2000);
-    const text = await page.evaluate(() => {
-      const active = document.activeElement;
+    const text = await focused.evaluate(active => {
       const host = active?.closest(".ace_editor, .xterm, .terminal");
       const layer = host?.querySelector(".ace_text-layer, .xterm-rows");
       const output = layer || document.querySelector("[data-terminal-output], .terminal-output, .xterm-rows");
@@ -348,11 +416,11 @@ async function main() {
   }
 }
 
-async function bounded(promise) {
+async function bounded(promise, milliseconds = 60000) {
   let timer;
   try {
     return await Promise.race([promise, new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error("The browser step exceeded 60 seconds.")), 60000);
+      timer = setTimeout(() => reject(new Error(`The browser step exceeded ${milliseconds / 1000} seconds.`)), milliseconds);
     })]);
   } finally {
     clearTimeout(timer);

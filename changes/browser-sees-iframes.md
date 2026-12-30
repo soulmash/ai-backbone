@@ -1,0 +1,1 @@
+**`just _browser look` now shows nested frames and explains why a frame could not be read.** `click` searches child frames only when the top page has no match. It clicks and names a single matching child frame, or refuses and names them all if several match.

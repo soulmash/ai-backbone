@@ -24,16 +24,19 @@ If Chromium is missing, `just doctor` prints the one pinned install command.
 
 ## Read, then change
 
-Prefer text over screenshots: `just _browser look` prints the URL, title and
-trimmed main text. Use `just _browser shot <path>` only when the text does not
-say enough.
+Prefer text over screenshots. `just _browser look` prints the page URL, title
+and trimmed text, then each frame's text or the reason it could not be read.
+Use `just _browser shot <path>` only when the text does not say enough.
 
 Commands:
 
 - `just _browser go <url>` opens a known address in the current page.
-- `just _browser click <text>` tries a matching role, then visible text.
+- `just _browser click <text>` tries roles then visible text on the top page
+  first, then searches child frames only on a miss and refuses with their
+  names if several match.
 - Click a field or its label, then `just _browser type <text>` to use keyboard
-  input in the focused field. The helper refuses a password field.
+  input in the focused field. `type`, `editor` and `term` refuse password
+  fields and stop if they cannot identify the focused field in any frame.
 - Click a code editor, then `just _browser editor <file>`. It selects and clears
   the old text, types the file, and prints the editor's text layer. JSON is
   minified first to avoid auto-indent and bracket pairing. Do not merely set an

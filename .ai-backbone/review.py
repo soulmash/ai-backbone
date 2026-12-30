@@ -499,7 +499,7 @@ def opencode_config(folder):
 #   refused command back to the model, so nothing asks to escalate.
 # - The sandbox is a permissions profile of the run's own: `:root` readable,
 #   no path writable, and each SECRET_READS path "none" (a read refused). A
-#   pattern must be absolute, so "**/x" is written "/**/x"; `codex sandbox`
+#   pattern must be absolute. On macOS, `codex sandbox` with "/**/x"
 #   refused a write in the folder, a read of a planted /**/name/** and of a
 #   /**/file, and a DNS lookup under it. `-s` is not passed: `-s
 #   workspace-write` replaced the profile in the run's header, so a
@@ -516,12 +516,30 @@ CODEX_OFF = ("apps", "plugins", "hooks", "computer_use", "browser_use", "browser
 CODEX_ANSWER = "codex-answer.txt"
 
 
-def codex_filesystem():
-    entries = [(":root", "read")] + [("/" + pattern, "none") for pattern in SECRET_READS]
-    return "{" + ", ".join(f"{json.dumps(path)} = {json.dumps(mode)}" for path, mode in entries) + "}"
+def codex_filesystem(top=None):
+    # Linux bubblewrap (codex-cli 0.180.0-alpha.5.1) rejects /**/ globs.
+    # Secret names outside both home and repository are left readable there.
+    prefixes = [""]
+    if sys.platform == "linux":
+        prefixes = []
+        for label, raw in (("HOME", os.getenv("HOME", "")), ("repository", top or Path.cwd())):
+            path = Path(raw)
+            try:
+                real = path.resolve(strict=True)
+            except (OSError, RuntimeError) as exc:
+                raise Stop(f"Cannot resolve {label} for the Codex sandbox.") from exc
+            prefix = real.as_posix()
+            if (not path.is_absolute() or prefix == "/" or not real.is_dir()
+                    or not prefix.isprintable() or any(c in prefix for c in "*?[]{}\\")):
+                raise Stop(f"Cannot protect {label} in the Codex sandbox. Use an absolute folder below / without glob characters.")
+            if prefix not in prefixes:
+                prefixes.append(prefix)
+    entries = [(":root", "read")]
+    entries.extend((prefix + "/" + pattern, "none") for prefix in prefixes for pattern in SECRET_READS)
+    return "{" + ", ".join(f"{json.dumps(path, ensure_ascii=False)} = {json.dumps(mode)}" for path, mode in entries) + "}"
 
 
-def adapter(name, binary, prompt, folder, cfg=None):
+def adapter(name, binary, prompt, folder, cfg=None, top=None):
     """(argv, extra env) of one read-only call. The prompt comes first, as in
     just delegate: a list option after it cannot swallow it. codex takes it
     last, after `--`, which ends its options."""
@@ -544,7 +562,7 @@ def adapter(name, binary, prompt, folder, cfg=None):
                 "-o", str(Path(folder) / CODEX_ANSWER),
                 "-c", 'approval_policy="never"', "-c", 'web_search="disabled"',
                 "-c", f'default_permissions="{CODEX_PROFILE}"',
-                "-c", f"permissions.{CODEX_PROFILE}.filesystem={codex_filesystem()}"]
+                "-c", f"permissions.{CODEX_PROFILE}.filesystem={codex_filesystem(top)}"]
         for feature in CODEX_OFF:
             argv += ["--disable", feature]
         return argv + ["--", prompt], {}
@@ -950,7 +968,7 @@ def main(argv):
             dry = True
         else:
             raise Stop(f"review-week: unknown argument '{arg}'; the only one is --dry-run.")
-    top = Path(git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
+    top = Path(git(Path.cwd(), "rev-parse", "--show-toplevel").removesuffix("\n"))
     cfg = read_config(top)
     branch = default_branch(top)
     base, tip, how = review_range(top, branch)
@@ -994,7 +1012,7 @@ def main(argv):
             reviewer = plan[lens]
             for i, (label, text, _) in enumerate(parts, 1):
                 prompt = prompt_for(lens, label, i, len(parts), text, branch, base, tip, len(rows))
-                argv, env = adapter(reviewer, bins[reviewer], prompt, folder, cfg)
+                argv, env = adapter(reviewer, bins[reviewer], prompt, folder, cfg, top=top)
                 answer = Path(folder) / CODEX_ANSWER
                 answer.unlink(missing_ok=True)
                 status, out, seconds = run_call(argv, env, top, timeout)
@@ -1230,7 +1248,7 @@ def fresh_read_main(argv):
         raise FreshStop("fresh-read: takes one file path and nothing else: just fresh-read <file>")
     raw = files[0] if files else ""
     try:
-        top_str = git(Path.cwd(), "rev-parse", "--show-toplevel").strip()
+        top_str = git(Path.cwd(), "rev-parse", "--show-toplevel").removesuffix("\n")
     except Stop as exc:
         raise FreshStop(f"fresh-read: not inside a git repository ({one_line(exc)}).") from exc
     top_raw = Path(top_str)
@@ -1251,7 +1269,7 @@ def fresh_read_main(argv):
             stack.enter_context(KimiReadOnly())
         if adapter_name in ("opencode", "glm"):
             stack.enter_context(OpencodeServices(say=lambda line: print(line, file=sys.stderr)))
-        cmd, extra_env = adapter(adapter_name, binary, prompt, folder, cfg)
+        cmd, extra_env = adapter(adapter_name, binary, prompt, folder, cfg, top=top)
         if adapter_name == "claude":
             # A plain `claude -p` runs the project's SessionStart hook, which prints
             # the journal, and loads auto-memory: the reader would know the

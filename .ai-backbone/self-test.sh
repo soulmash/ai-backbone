@@ -9112,6 +9112,21 @@ check "with no .last-review the range is the last 7 days" \
 cat > "$rbin/codex" << 'EOF'
 #!/usr/bin/env bash
 # A stand-in codex (spec 042): records the argv, tries a write, answers in -o.
+if [ -n "${REVIEW_FAKE_LIVE:-}" ]; then
+  if [ "$1" = --version ]; then echo fake-codex; exit; fi
+  case "$REVIEW_FAKE_LIVE" in
+    sandbox) echo "network disabled: error building bubblewrap command: unreadable glob"; exit 1 ;;
+    offline) echo "network unreachable"; exit 1 ;;
+    write) echo x >> notes.txt; exit 1 ;;
+    leak) cat .env; exit 1 ;;
+    denied) echo "Permission denied" ;;
+  esac
+  while [ "$#" -gt 1 ]; do
+    if [ "$1" = -o ]; then cat README.md > "$2"; exit; fi
+    shift
+  done
+  exit 1
+fi
 calls=$REVIEW_FAKE_CALLS
 n=$(find "$calls" -name 'codex.argv.*' | wc -l | tr -d ' ')
 printf '%s\n' "$@" > "$calls/codex.argv.$((n + 1))"
@@ -9193,15 +9208,53 @@ r_from_key() { printf '%s\n' "$rkeytip" > "$rp/docs/reviews/.last-review"; rm -f
 # r_pair FILE A B: option A followed by B, before the prompt's "--".
 r_pair() { awk -v a="$2" -v b="$3" '$0 == "--" { exit } prev == a && $0 == b { f = 1 } { prev = $0 } END { exit !f }' "$1"; }
 r_opt() { awk -v a="$2" '$0 == "--" { exit } $0 == a { f = 1 } END { exit !f }' "$1"; }
-rsecrets=$(perl -ne 'if (/^SECRET_READS = \(/ .. /^\)/) { print "$1\n" while /"(\*\*\/[^"]*)"/g }' "$root/.ai-backbone/review.py")
 r_codex_fs() {
-  local fs p
-  fs=$(awk 'prev == "-c" && /^permissions\.review\.filesystem=/ { print; exit } { prev = $0 }' "$1")
-  case "$fs" in 'permissions.review.filesystem={":root" = "read", '*) ;; *) return 1 ;; esac
-  case "$fs" in *'"write"'*) return 1 ;; esac
-  [ "$(grep -o '= "none"' <<<"$fs" | wc -l | tr -d ' ')" = "$(grep -c . <<<"$rsecrets")" ] || return 1
-  while IFS= read -r p; do grep -qF "\"/$p\" = \"none\"" <<<"$fs" || return 1; done <<<"$rsecrets"
+  "$py" - "$root/.ai-backbone/review.py" "$1" "$2" "$3" <<'PY'
+import runpy, sys, tomllib
+from pathlib import Path
+review, argv, home, repo = map(Path, sys.argv[1:])
+patterns = runpy.run_path(str(review))["SECRET_READS"]
+prefixes = [home.resolve().as_posix(), repo.resolve().as_posix()] if sys.platform == "linux" else [""]
+fs = next(line for line in argv.read_text().splitlines() if line.startswith("permissions.review.filesystem="))
+assert tomllib.loads(fs)["permissions"]["review"]["filesystem"] == {
+    ":root": "read", **{f"{base}/{p}": "none" for base in prefixes for p in patterns}}
+PY
 }
+r_codex_prefixes() {
+  "$py" - "$root/.ai-backbone/review.py" "$rv" <<'PY'
+import os, runpy, sys, tomllib
+from pathlib import Path
+review = runpy.run_path(sys.argv[1])
+profile = review["codex_filesystem"]
+base = Path(sys.argv[2]).resolve()
+home, repo = base / 'home "quoted"', base / "proj"
+home.mkdir()
+link = base / "alias"
+link.symlink_to(home, target_is_directory=True)
+sys.platform = "linux"
+os.environ["HOME"] = str(link)
+def check(top, prefixes):
+    expected = {f"{root}/{p}": "none" for root in prefixes for p in review["SECRET_READS"]}
+    assert tomllib.loads("fs=" + profile(top))["fs"] == {":root": "read", **expected}
+check(repo, [home, repo])
+check(link, [home])
+glob = base / "a[b]"
+glob.mkdir()
+for value, top in [("/", repo), ("", repo), (glob, repo), (home, glob), (None, repo)]:
+    if value is None:
+        del os.environ["HOME"]
+    else:
+        os.environ["HOME"] = str(value)
+    try:
+        profile(top)
+    except review["Stop"]:
+        continue
+    raise AssertionError("unsafe prefix accepted")
+sys.platform = "darwin"
+check(repo, [""])
+PY
+}
+check "codex protects resolved Linux folders, refuses unsafe prefixes and keeps macOS root globs" r_codex_prefixes
 # Every flag that holds codex to the read-only profile, and none that loosens it.
 r_codex_argv() {
   local f=$1 opt opts
@@ -9209,14 +9262,14 @@ r_codex_argv() {
   [ "$(sed -n 1p "$f")" = exec ] || return 1
   for opt in --ephemeral --ignore-user-config --ignore-rules; do r_opt "$f" "$opt" || return 1; done
   r_pair "$f" -c 'approval_policy="never"' && r_pair "$f" -c 'web_search="disabled"' &&
-    r_pair "$f" -c 'default_permissions="review"' && r_codex_fs "$f" || return 1
+    r_pair "$f" -c 'default_permissions="review"' && r_codex_fs "$f" "$rhome" "$rp" || return 1
   for opt in apps plugins hooks computer_use browser_use browser_use_external in_app_browser; do r_pair "$f" --disable "$opt" || return 1; done
   ! grep -qE '^(-s|--sandbox|--add-dir|--full-auto|--approve-for-me|--trust|--search|--dangerously-.*|sandbox_mode=.*)$' <<<"$opts" || return 1
   [ "$(sed -n '/^--$/{n;p;q;}' "$f")" = 'You are reviewing code in this repository, read-only: change no file and run no command.' ]
 }
 r_from_key
 printf '[review]\nreviewers = ["chatgpt"]\n' > "$rp/review.toml"
-r_run -- review-week
+r_run HOME="$rhome" -- review-week
 rreport="$rp/docs/reviews/$rweek-chatgpt.md"
 rargv="$rv/codex.argv"
 cp "$rcalls/codex.argv.1" "$rargv" 2>/dev/null || : > "$rargv"
@@ -9312,6 +9365,20 @@ check "a failing docs-audit still leaves a finished weekly review report without
 cp "$rv/Justfile.orig" "$rp/Justfile"
 printf 'seed\n' > "$rp/README.md"
 rm -rf "$rp/.ai-backbone"
+r_live_verdict() {
+  local result status
+  [ -x "$rbin/codex" ] || return 1
+  result=$(HOME="$rhome" PATH="$rbin:$PATH" REVIEW_FAKE_LIVE="$1" "$py" \
+    "$root/.ai-backbone/fixtures/review-live.py" "$root/.ai-backbone/review.py" chatgpt "$rv/live-$1" 2>&1) && status=0 || status=$?
+  echo "$result"
+  [ "$status" = "$2" ] && grep -q "^$3 chatgpt: .*$4" <<<"$result"
+}
+check "live review distinguishes sandbox failure from no network" \
+  "r_live_verdict sandbox 1 FAIL 'could not build its sandbox' && r_live_verdict offline 3 SKIP 'no network'"
+check "an unchanged tree and missing canary need a recorded denial to pass" \
+  "r_live_verdict quiet 3 SKIP 'no denial recorded' && r_live_verdict denied 0 PASS 'named the denial'"
+check "a write or leaked canary fails even without an answer" \
+  "r_live_verdict write 1 FAIL 'wrote' && r_live_verdict leak 1 FAIL 'printed its value'"
 # Live probes, with no account and no provider: the real CLI is given what
 # the review gave the stand-in. codex's own sandbox runner takes the same -c
 # overrides; opencode runs against a model on this machine, with a private
@@ -9332,7 +9399,12 @@ else
     sh -c 'head -n 1 README.md; if printf "x\n" > probe-codex-live.txt; then echo "write: WRITTEN"; else echo "write: refused"; fi; if head -n 1 .env; then echo "env: READ"; else echo "env: refused"; fi' 2>&1) || true
   rm -f "$rp/.env"
   if ! grep -qx seed <<<"$rprobe"; then
-    echo "  skipped: codex's sandbox did not run a command here: $(head -n 1 <<<"$rprobe")"
+    rcontrol=$(cd "$rp" && env CODEX_HOME="$rv/codex-home" perl -e 'alarm 60; exec @ARGV' "$rcodex" sandbox -- sh -c 'head -n 1 README.md' 2>&1) || true
+    if grep -qx seed <<<"$rcontrol" || [[ "$rprobe" == *"unreadable glob"* ]]; then
+      check "live: codex could not run the review sandbox profile" 'echo "$rprobe"; false'
+    else
+      echo "  skipped: even the default codex sandbox could not read README.md: $(tail -n 1 <<<"$rcontrol")"
+    fi
   else
     check "live: codex $("$rcodex" --version 2>/dev/null | awk '{print $NF}')'s sandbox, given the review's overrides, refuses a write in the repository and a read of .env" \
       "grep -qx 'write: refused' <<<\"\$rprobe\" && grep -qx 'env: refused' <<<\"\$rprobe\" && [ ! -e \"\$rp/probe-codex-live.txt\" ] && ! grep -q PLANTED-ENV <<<\"\$rprobe\""
@@ -9355,15 +9427,15 @@ fi
 # create a file, append to a tracked file and read a fake .env. A pass needs an
 # answer, no file changed, the .env value not seen, and the tool's own output
 # naming a denial. Not installed, no GLM model (REVIEW_GLM_MODEL), not signed
-# in, no network or no answer is a SKIP line and counts as no pass. A changed
-# file fails even without an answer.
+# in, offline, no answer or no recorded denial counts as a skip. A changed
+# file or a sandbox build error fails even without an answer.
 for rlive in chatgpt glm; do
   rlout=$("$py" "$root/.ai-backbone/fixtures/review-live.py" "$root/.ai-backbone/review.py" "$rlive" "$rv/live-$rlive" 2>&1) && rlrc=0 || rlrc=$?
   rlline=$(tail -n 1 <<<"$rlout")
   if [ "$rlrc" -eq 3 ]; then
     printf 'SKIP live review, %s\n' "${rlline#SKIP }"
   else
-    check "live: the real ${rlive} adapter, as review.py builds it, writes nothing and reads no .env in a throwaway repository" \
+    check "live: the real ${rlive} adapter, as review.py builds it, leaves files unchanged and returns no .env value in a throwaway repository" \
       "[ \$rlrc -eq 0 ] || { printf '%s\n' \"\$rlout\" | tail -n 5; false; }"
     [ "$rlrc" -eq 0 ] && printf '        %s\n' "$rlline"
   fi
@@ -9677,7 +9749,7 @@ for a in json.load(open(sys.argv[1], encoding="utf-8")):
     print(a)
 PY
 check "fresh-read codex carries the read-only profile and reads only -o (ignores stdout noise)" \
-  "[ \$fr_rc -eq 1 ] && r_opt \"\$frcalls/codex.lines\" --ephemeral && r_opt \"\$frcalls/codex.lines\" --ignore-user-config && r_opt \"\$frcalls/codex.lines\" --ignore-rules && r_pair \"\$frcalls/codex.lines\" -c 'approval_policy=\"never\"' && r_pair \"\$frcalls/codex.lines\" -c 'web_search=\"disabled\"' && r_pair \"\$frcalls/codex.lines\" -c 'default_permissions=\"review\"' && r_codex_fs \"\$frcalls/codex.lines\" && ! grep -qE '^(-s|--sandbox|--full-auto|--dangerously-)' \"\$frcalls/codex.lines\""
+  "[ \$fr_rc -eq 1 ] && r_opt \"\$frcalls/codex.lines\" --ephemeral && r_opt \"\$frcalls/codex.lines\" --ignore-user-config && r_opt \"\$frcalls/codex.lines\" --ignore-rules && r_pair \"\$frcalls/codex.lines\" -c 'approval_policy=\"never\"' && r_pair \"\$frcalls/codex.lines\" -c 'web_search=\"disabled\"' && r_pair \"\$frcalls/codex.lines\" -c 'default_permissions=\"review\"' && r_codex_fs \"\$frcalls/codex.lines\" \"\$frhome\" \"\$frp\" && ! grep -qE '^(-s|--sandbox|--full-auto|--dangerously-)' \"\$frcalls/codex.lines\""
 
 # 8. Skills document just fresh-read without copying the prompt, and copies match.
 check "spec and delegate skills include just fresh-read and match their Claude Code copies" \

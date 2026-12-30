@@ -1,0 +1,1 @@
+**Workers now follow the fork's default branch rules even on older pull requests.** Once you acknowledge those rules, you can resume an older branch without merging the default branch first. A push still stops when the branch itself changed a rule, until you check it out and run `just fork-rules-ack`.

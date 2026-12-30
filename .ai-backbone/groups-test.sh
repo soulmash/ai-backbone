@@ -481,6 +481,7 @@ rm -f repos/upstreamed .wt/elsewhere
 git -C "$tmp/g48-upstreamed-main" worktree remove --force "$g48_real/.wt/upstreamed--lane"
 rmdir .wt
 mv "$tmp/g48-upstreamed-main" repos/upstreamed
+git -C repos/upstreamed checkout -q main
 printf 'Changed upstream rule.\n' >> repos/upstreamed/AGENTS.md
 check "changed upstream rules still stop a group fork before delegation" \
   "says 'rules.*changed' just delegate upstreamed 'must not start'"

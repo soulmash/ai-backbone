@@ -5658,13 +5658,13 @@ fork-push name branch="":
       echo "  fork $1 ($2) -> origin"
       exit 0
     fi
-    "$(just _py)" .ai-backbone/forks.py rules-check "$1"
-    just _publish-scan "$dir" range
     branch=$(git -C "$dir" symbolic-ref -q --short HEAD 2>/dev/null || true)
     case "$branch" in
       "") echo "Not sent: $dir is on a detached HEAD."; exit 1 ;;
       delegate/*) echo "Not sent: accept the delegate branch before pushing it."; exit 1 ;;
     esac
+    "$(just _py)" .ai-backbone/forks.py rules-check "$1" "$branch"
+    just _publish-scan "$dir" range
     git -C "$dir" push -q -u origin HEAD --follow-tags
     echo "  fork $1 ($branch) -> origin"
 
@@ -5675,10 +5675,10 @@ _publish-forks:
     names=$("$(just _py)" .ai-backbone/forks.py names)
     [ -n "$names" ] || { echo "Not sent: this forks shell has no forks yet."; exit 1; }
     while IFS= read -r name; do
-      "$(just _py)" .ai-backbone/forks.py rules-check "$name"
       git -C "repos/$name" remote get-url origin >/dev/null 2>&1 || { echo "Not sent: repos/$name has no origin."; exit 1; }
       branch=$(git -C "repos/$name" symbolic-ref -q --short HEAD 2>/dev/null || true)
       case "$branch" in ""|delegate/*) echo "Not sent: repos/$name is on ${branch:-a detached HEAD}; accept or check out a branch first."; exit 1 ;; esac
+      "$(just _py)" .ai-backbone/forks.py rules-check "$name" "$branch"
     done <<< "$names"
     while IFS= read -r name; do
       just _shell-hooks "repos/$name"

@@ -161,10 +161,17 @@ private remote. Neither command pushes to `upstream`.
 
 With a branch name, `fork-push` sends that local branch (`git push origin <branch>`)
 and leaves the fork's checkout alone, so a desk can push a pull-request branch
-without checking it out in the shared clone. The rules check reads the rule files of that branch's tip, not the working tree, so a rule changed
-only on the branch is refused until you acknowledge it. Without a branch the tracked rule files are read from the work tree, with a branch from that branch's commit; untracked and ignored files count on neither side, so an ignored `node_modules/*/CONTRIBUTING.md` changes nothing. A fork with ignored rule files or CRLF line endings needs one `fork-rules-ack` after updating. The same
-scan runs, over that branch's commits and tags instead of `HEAD`. A missing branch
-or a `delegate/*` branch sends nothing, and says so before the rules check. Without a branch, nothing changes.
+without checking it out in the shared clone. The same scan runs over that
+branch's commits and tags instead of `HEAD`. A missing branch or a `delegate/*`
+branch sends nothing, and says so before the rules check.
+
+Workers and rule checks use the fork's local default branch. When it is checked
+out, uncommitted edits to tracked rules count too. Otherwise Git reads its tip.
+Tracked links are followed only inside the repository. Untracked and ignored
+files still do not count. A fork with ignored rule files or CRLF line endings
+needs one `fork-rules-ack` after updating. With or without a branch name,
+`fork-push` also refuses rules that the topic branch changed since it split
+from the default branch, until you check that branch out and run `fork-rules-ack`.
 
 In a fork, that scan (before `fork-push`, `just publish` and a plain
 `git push` alike) leaves out every commit a ref of `upstream` already has:

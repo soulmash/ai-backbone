@@ -369,6 +369,11 @@ rule_status=$(git -C repos/behind status --porcelain)
 out=$(just fork-push behind pr-rule 2>&1); rc=$?
 check "fork-push with a branch refuses a rule changed only on that branch, and sends and checks out nothing" \
   "[ $rc -ne 0 ] && grep -q 'just fork-rules-ack behind' <<<\"\$out\" && ! git -C '$tmp/behind.git' rev-parse -q --verify refs/heads/pr-rule && [ \"\$(git -C repos/behind rev-parse HEAD)\" = '$rule_head' ] && [ \"\$(git -C repos/behind symbolic-ref --short HEAD)\" = main ] && [ \"\$(git -C repos/behind status --porcelain)\" = '$rule_status' ] && [ ! -e repos/behind/src/nested/AGENTS.md ]"
+git -C repos/behind checkout -q pr-rule
+just fork-rules-ack behind >/dev/null
+git -C repos/behind checkout -q main
+check "a rule changed on purpose on a branch is sent once it was acknowledged with that branch checked out" \
+  "just fork-push behind pr-rule && just fork-push behind pr-ok && [ \"\$(git -C '$tmp/behind.git' rev-parse pr-rule)\" = \"\$(git -C repos/behind rev-parse pr-rule)\" ]"
 # _shell-hooks writes the resolved path (pwd -P); on macOS $TMPDIR is a link, so compare with the resolved form.
 fs47p=$(cd "$fs47" && pwd -P)
 git -C "$fs47" worktree add -q -b f47b-wt "$tmp/f47b-wt" >/dev/null 2>&1
@@ -379,4 +384,69 @@ git -C repos/behind add -A
 git -C repos/behind commit -q --no-verify -m "feat: a commit after the worktree went"
 check "a second worktree of the shell writes the fork's hooks naming the first shell, and its push passes after that worktree is removed" \
   "grep -qF -- \"-f '$fs47p/Justfile'\" repos/behind/.git/hooks/pre-push && ! grep -qF 'f47b-wt' repos/behind/.git/hooks/pre-push && git -C repos/behind push -q origin HEAD:refs/heads/f47b-wt-check && [ \"\$(git -C '$tmp/behind.git' rev-parse f47b-wt-check)\" = \"\$(git -C repos/behind rev-parse HEAD)\" ]"
+# Resume an older PR in a linked worktree after main's rules changed (n-5ede04).
+sample_rules() {
+  "$py" .ai-backbone/forks.py rules-check sample &&
+    "$py" .ai-backbone/forks.py rules-task sample
+}
+git -C repos/sample checkout -q -b pr-older main
+printf 'older pr work\n' > repos/sample/src/pr-older.txt
+git -C repos/sample add src/pr-older.txt
+git -C repos/sample commit -q --no-verify -m "feat: older pr commit"
+git -C repos/sample checkout -q main
+printf 'outside-secret-sentinel\n' > "$tmp/outside-rule.txt"
+printf '\nRule v2 on main: run upstream checks.\n' >> repos/sample/AGENTS.md
+mkdir -p repos/sample/extra repos/sample/docs repos/sample/escape
+printf 'Extra rule only on main.\n' > repos/sample/extra/AGENTS.md
+ln -s ../AGENTS.md repos/sample/docs/AGENTS.md
+ln -s missing.md repos/sample/docs/CONTRIBUTING.md
+ln -s AGENTS.md repos/sample/escape/AGENTS.md
+ln -s ../AGENTS.md/file repos/sample/extra/CONTRIBUTING.md
+ln -s "$tmp/outside-rule.txt" repos/sample/escape/CONTRIBUTING.md
+git -C repos/sample add AGENTS.md extra docs escape
+git -C repos/sample commit -q --no-verify -m "docs: main rules v2 with nested file and symlinks"
+mv repos/sample "$tmp/f47-sample-main"
+mkdir -p .wt
+git -C "$tmp/f47-sample-main" worktree add -q "$fs47p/.wt/sample--older" pr-older >/dev/null 2>&1
+ln -s "$fs47p/.wt/sample--older" repos/sample
+check "unacknowledged rules on main refuse rules-check, rules-task and fork-push from an older branch worktree" \
+  "says 'upstream rules for sample are new or changed' \"\$py\" .ai-backbone/forks.py rules-check sample && says 'upstream rules for sample are new or changed' \"\$py\" .ai-backbone/forks.py rules-task sample && says 'upstream rules for sample are new or changed' just fork-push sample pr-older && ! git -C '$tmp/sample.git' rev-parse -q --verify refs/heads/pr-older"
+rm -f repos/sample
+mv "$tmp/f47-sample-main" repos/sample
+just fork-rules-ack sample >/dev/null
+mv repos/sample "$tmp/f47-sample-main"
+ln -s "$fs47p/.wt/sample--older" repos/sample
+check "an older worktree gets main's acknowledged rules and only valid in-repo links" \
+  'f5e_task=$(sample_rules) && [ ! -e repos/sample/extra/AGENTS.md ] &&
+   grep -q "Rule v2 on main: run upstream checks." <<<"$f5e_task" &&
+   grep -q "Extra rule only on main." <<<"$f5e_task" &&
+   grep -q "^--- docs/AGENTS.md ---" <<<"$f5e_task" &&
+   ! grep -Eq "docs/CONTRIBUTING.md|extra/CONTRIBUTING.md|escape/|outside-secret-sentinel" <<<"$f5e_task"'
+check "fork-push pushes an older PR branch that did not change rules once main's new rules are acknowledged" \
+  "just fork-push sample pr-older && [ \"\$(git -C '$tmp/sample.git' rev-parse pr-older)\" = \"\$(git -C repos/sample rev-parse pr-older)\" ]"
+cp brain/forks/sample/state.json "$tmp/f5e-state.bak"
+perl -ni -e 'print unless /"default_branch"/' brain/forks/sample/state.json
+check "without default_branch in state the same rules apply" \
+  'sample_task=$(sample_rules) && [ "$sample_task" = "$f5e_task" ]'
+cp "$tmp/f5e-state.bak" brain/forks/sample/state.json
+perl -pi -e 's/"default_branch": "main"/"default_branch": "missing-default"/' brain/forks/sample/state.json
+check "a missing local default branch refuses rules-check and rules-task cleanly" \
+  "says \"default branch 'missing-default' is missing locally\" \"\$py\" .ai-backbone/forks.py rules-check sample && says \"default branch 'missing-default' is missing locally\" \"\$py\" .ai-backbone/forks.py rules-task sample"
+cp "$tmp/f5e-state.bak" brain/forks/sample/state.json
+rm -f repos/sample
+git -C "$tmp/f47-sample-main" worktree remove --force "$fs47p/.wt/sample--older" >/dev/null 2>&1
+rmdir .wt
+mv "$tmp/f47-sample-main" repos/sample
+check "the default checkout gives exactly the same rules, including with links stored as text" \
+  'sample_task=$(sample_rules) && [ "$sample_task" = "$f5e_task" ] &&
+   mv repos/sample/docs/AGENTS.md "$tmp/f5e-link" &&
+   git -C repos/sample -c core.symlinks=false checkout-index -- docs/AGENTS.md &&
+   [ ! -L repos/sample/docs/AGENTS.md ] &&
+   sample_task=$(sample_rules) && [ "$sample_task" = "$f5e_task" ]'
+printf 'Uncommitted edit on main.\n' >> repos/sample/AGENTS.md
+check "when the default branch itself is checked out, an uncommitted edit to a rule file still stops the fork" \
+  "says 'upstream rules for sample are new or changed' \"\$py\" .ai-backbone/forks.py rules-check sample && says 'upstream rules for sample are new or changed' \"\$py\" .ai-backbone/forks.py rules-task sample && says 'upstream rules for sample are new or changed' just fork-push sample"
+git -C repos/sample checkout -q -- AGENTS.md
+check "reverting the uncommitted edit on main lets rules-check pass again" \
+  "\"\$py\" .ai-backbone/forks.py rules-check sample"
 cd "$root" || exit 1

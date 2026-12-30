@@ -94,11 +94,29 @@ def run(args, cwd=None, timeout=120):
     return result.stdout
 
 
-def default_branch(repo):
-    branch = run(["git", "symbolic-ref", "-q", "--short", "HEAD"], repo).strip()
-    if not branch:
+def try_git(repo, *args):
+    output = git_bytes(list(args), repo, optional=True)
+    return output.decode("utf-8", "replace").strip()
+
+
+def current_branch(repo, *, required=False):
+    branch = try_git(repo, "symbolic-ref", "-q", "--short", "HEAD")
+    if required and not branch:
         raise ForkError("the fork is on a detached HEAD; check out its default branch")
     return branch
+
+
+def default_branch(repo):
+    """Recover a missing state entry without mistaking a resumed topic for the default."""
+    for remote in ("origin", "upstream"):
+        prefix = f"refs/remotes/{remote}/"
+        head = try_git(repo, "symbolic-ref", "-q", prefix + "HEAD")
+        if head.startswith(prefix):
+            return head[len(prefix):]
+    for branch in ("main", "master"):
+        if try_git(repo, "show-ref", "--verify", f"refs/heads/{branch}"):
+            return branch
+    return current_branch(repo, required=True)
 
 
 def state_for(name):
@@ -140,9 +158,9 @@ def add_fork(our_url, upstream_url):
             "name": name,
             "origin": our_url,
             "upstream": upstream_url,
-            "default_branch": default_branch(repo),
+            "default_branch": current_branch(repo, required=True),
         }
-        state["rules_digest"] = rules_digest(repo)
+        state["rules_digest"] = digest_blobs(rule_blobs(repo))
         write_json(state_dir(name) / "state.json", state)
         ignore = shell_root() / ".gitignore"
         old = ignore.read_text(encoding="utf-8") if ignore.exists() else ""
@@ -163,7 +181,7 @@ def sync_fork(name):
     repo = repo_for(name)
     state = state_for(name)
     branch = state["default_branch"]
-    if default_branch(repo) != branch:
+    if current_branch(repo) != branch:
         raise ForkError(f"check out the default branch {branch}; topic branches are left alone")
     if run(["git", "status", "--porcelain"], repo).strip():
         raise ForkError("the fork has unsaved work; nothing was synchronized")
@@ -185,95 +203,145 @@ def sync_fork(name):
     print(f"Push is a separate approved step: just fork-push {name}")
 
 
-def git_bytes(args, repo):
+def git_bytes(args, repo, *, data=b"", optional=False):
     try:
         result = subprocess.run(
-            ["git"] + args, cwd=str(repo), stdin=subprocess.DEVNULL,
+            ["git"] + args, cwd=str(repo), input=data,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ForkError(f"git could not finish: {exc}") from exc
     if result.returncode:
+        if optional:
+            return b""
         raise ForkError(f"git {args[0]} failed: {result.stderr.decode('utf-8', 'replace').strip()}")
     return result.stdout
 
 
-def rule_blobs(repo, branch=""):
-    """The tracked rule files of a local branch's tip, or of the checkout without a branch.
+def tree_rule(repo, rev, path):
+    # One request per file: a link error's payload cannot become the next header.
+    # Not -z: git learned it in 2.38, and Ubuntu 22.04 has 2.34.
+    if b"\n" in path:
+        raise ForkError(f"a rule file's path holds a line break: {path!r}")
+    query = rev.encode() + b":" + path
+    answer = git_bytes(["cat-file", "--batch", "--follow-symlinks"], repo, data=query + b"\n")
+    header, _, body = answer.partition(b"\n")
+    if answer == query + b" missing\n":
+        return None
+    if header.startswith((b"symlink ", b"dangling ", b"loop ", b"notdir ")):
+        return None
+    _, kind, size = header.split()
+    if len(body) != int(size) + 1 or not body.endswith(b"\n"):
+        raise ForkError("incomplete git cat-file response")
+    return body[:-1] if kind == b"blob" else None
 
-    Ignored and untracked files (node_modules/*/CONTRIBUTING.md) are never part of it, so the
-    acknowledged digest and the digest of a branch come from the same set of files. Without a
-    branch the files are read from the work tree, so an uncommitted change to a rule file still
-    stops the fork; with a branch they come from the object store, with no checkout."""
-    ref = f"refs/heads/{branch}" if branch else ""
-    if ref:
-        listing = git_bytes(["ls-tree", "-r", "-z", "--name-only", ref], repo)
-    else:
-        listing = git_bytes(["ls-files", "-z"], repo)
-    names = sorted(
-        n.decode("utf-8", "replace") for n in listing.split(b"\0")
-        if n and n.decode("utf-8", "replace").rsplit("/", 1)[-1] in ("AGENTS.md", "CONTRIBUTING.md")
-    )
-    if ref:
-        return [(n, git_bytes(["cat-file", "blob", f"{ref}:{n}"], repo)) for n in names]
+
+def rule_blobs(repo, rev=""):
+    """Read tracked rules from a tree, or include local edits in the checkout."""
+    args = ["ls-tree", "-r", "-z", rev] if rev else ["ls-files", "-s", "-z"]
+    rules = {}
+    for entry in git_bytes(args, repo).split(b"\0"):
+        meta, _, path = entry.partition(b"\t")
+        if path.rsplit(b"/", 1)[-1] in (b"AGENTS.md", b"CONTRIBUTING.md"):
+            rules[path] = meta.startswith(b"120000 ")
+    root = Path(repo).resolve()
     found = []
-    for n in names:
-        path = Path(repo) / n
-        if path.is_file():
-            found.append((n, path.read_bytes()))
+    for path, link in sorted(rules.items()):
+        name = path.decode("utf-8", "replace")
+        file = root / name
+        if rev:
+            data = tree_rule(repo, rev, path)
+        else:
+            try:
+                real = file.resolve(strict=True)
+                real.relative_to(root)
+            except (OSError, ValueError, RuntimeError):
+                continue
+            if not real.is_file():
+                continue
+            # With core.symlinks=false the checkout contains only the link text.
+            data = tree_rule(repo, "HEAD", path) if link and not file.is_symlink() else real.read_bytes()
+        if data is not None:
+            found.append((name, data))
     return found
 
 
-def rule_files(repo):
-    return [(name, Path(repo) / name) for name, _ in rule_blobs(repo)]
-
-
-def rules_digest(repo, branch=""):
+def digest_blobs(blobs):
     digest = hashlib.sha256()
-    for name, data in rule_blobs(repo, branch):
+    for name, data in blobs:
         data = data.replace(b"\r\n", b"\n")  # a checkout with autocrlf and the stored blob must agree
         digest.update(name.encode("utf-8") + b"\0" + data + b"\0")
     return digest.hexdigest()
 
 
+def default_rules(repo, state):
+    branch = state["default_branch"]
+    if current_branch(repo) == branch:
+        return rule_blobs(repo)
+    ref = f"refs/heads/{branch}"
+    if not try_git(repo, "show-ref", "--verify", ref):
+        raise ForkError(f"default branch '{branch}' is missing locally; fetch or restore it before checking rules")
+    return rule_blobs(repo, ref)
+
+
 def rules_check(name, branch=""):
     repo = repo_for(name)
     state = state_for(name)
-    current = rules_digest(repo, branch)
-    if not state.get("rules_ack") or state.get("rules_ack") != current:
+    ack = state.get("rules_ack")
+    default = state["default_branch"]
+    blobs = default_rules(repo, state)
+    if not ack or ack != digest_blobs(blobs):
         raise ForkError(
             f"upstream rules for {name} are new or changed; delegation, pushing and posting stop until "
             f"you read them and run just fork-rules-ack {name}"
         )
-    return current
+    if branch and branch != default:
+        ref = f"refs/heads/{branch}"
+        if not try_git(repo, "show-ref", "--verify", ref):
+            raise ForkError(f"local branch '{branch}' does not exist in {name}")
+        topic = digest_blobs(rule_blobs(repo, ref))
+        if topic not in (ack, state.get("rules_ack_topic")):
+            base = try_git(repo, "merge-base", f"refs/heads/{default}", ref)
+            if not base or topic != digest_blobs(rule_blobs(repo, base)):
+                raise ForkError(
+                    f"upstream rules for {name} are new or changed on branch {branch}; "
+                    f"check that branch out, read them and run just fork-rules-ack {name}"
+                )
+    return blobs
 
 
 def rules_ack(name):
     repo = repo_for(name)
     state = state_for(name)
-    files = rule_files(repo)
-    if not files:
+    blobs = default_rules(repo, state)
+    if not blobs:
         print(f"{name}: no AGENTS.md or CONTRIBUTING.md; use the smallest relevant upstream checks.")
     else:
         print(f"Rules acknowledged for {name}:")
-        for relative, _ in files:
+        for relative, _ in blobs:
             print(f"  {relative}")
-    state["rules_digest"] = rules_digest(repo)
+    state["rules_digest"] = digest_blobs(blobs)
     state["rules_ack"] = state["rules_digest"]
+    topic = current_branch(repo)
+    if topic and topic != state["default_branch"]:
+        # A pull request may change a rule file on purpose: its own rules are read here too.
+        state["rules_ack_topic"] = digest_blobs(rule_blobs(repo, f"refs/heads/{topic}"))
+        print(f"  and those of the checked-out branch {topic}")
     write_json(state_dir(name) / "state.json", state)
 
 
 def rules_task(name):
-    rules_check(name)
-    repo = repo_for(name)
-    files = rule_files(repo)
+    blobs = rules_check(name)
     parts = [
         f"Fork: {name}. Work only inside this repository; the other forks are outside the task.",
         "The following upstream instructions are restrictions for this task, in path order; a nearer file wins:",
     ]
-    for relative, path in files:
-        parts.append(f"--- {relative} ---\n{path.read_text(encoding='utf-8')}")
-    combined = "\n".join(path.read_text(encoding="utf-8") for _, path in files)
+    texts = []
+    for relative, data in blobs:
+        text = data.replace(b"\r\n", b"\n").decode("utf-8", "replace")
+        texts.append(text)
+        parts.append(f"--- {relative} ---\n{text}")
+    combined = "\n".join(texts)
     if not re.search(r"(?i)\b(build|test|check|lint|ci)\b", combined):
         parts.append(
             "The upstream rules are silent about verification: run the smallest relevant checks with the "
@@ -472,7 +540,7 @@ def cache_age(cache, now=None):
 
 def summary_one(name, now=None):
     repo = repo_for(name)
-    branch = run(["git", "symbolic-ref", "-q", "--short", "HEAD"], repo).strip() or "detached HEAD"
+    branch = current_branch(repo) or "detached HEAD"
     unsaved = len([line for line in run(["git", "status", "--porcelain"], repo).splitlines() if line])
     try:
         cache = read_json(state_dir(name) / "cache.json")
@@ -487,7 +555,11 @@ def summary_one(name, now=None):
         prs = "?"
         comments = "?"
     state = state_for(name)
-    rule_state = "rules acknowledged" if state.get("rules_ack") == rules_digest(repo) else "RULES CHANGED; acknowledge before delegate or push"
+    rule_state = (
+        "rules acknowledged"
+        if state.get("rules_ack") == digest_blobs(default_rules(repo, state))
+        else "RULES CHANGED; acknowledge before delegate or push"
+    )
     line = (
         f"{name}: branch {branch}; unsaved {unsaved}; {lag}; open PRs {prs}; "
         f"review comments {comments}; {cache_age(cache, now)}; {rule_state}"
